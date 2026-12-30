@@ -2,10 +2,95 @@ use forge_config::{Lockfile, LockedPackage, Manifest};
 use forge_core::{forge_home, sha256_hex, Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
-pub const REGISTRY_SOURCE: &str = "registry+https://registry.forge.dev";
+pub const REGISTRY_SOURCE: &str = "registry";
+
+fn git(args: &[&OsStr]) -> Result<()> {
+    let output = Command::new("git")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| Error(format!("cannot run `git`: {e}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(Error(format!("git failed: {}", stderr.trim())));
+    }
+    Ok(())
+}
+
+/// Clone (first time) or fast-forward pull the registry from a git URL into `<forge_home>/registry`.
+/// Returns the registry path and, when a non-git local registry was replaced, its backup path.
+pub fn sync_registry(url: &str) -> Result<(PathBuf, Option<PathBuf>)> {
+    let url = url.trim();
+    if url.is_empty() {
+        return Err(Error("registry URL is empty".into()));
+    }
+    let home = forge_home()?;
+    fs::create_dir_all(&home)?;
+    let registry = home.join("registry");
+
+    if registry.join(".git").is_dir() {
+        let reg = registry.as_os_str();
+        match Command::new("git")
+            .arg("-C")
+            .arg(&registry)
+            .args(["remote", "get-url", "origin"])
+            .stdin(Stdio::null())
+            .output()
+        {
+            Ok(out) if out.status.success() => {
+                git(&[OsStr::new("-C"), reg, OsStr::new("remote"), OsStr::new("set-url"), OsStr::new("origin"), OsStr::new(url)])?;
+            }
+            _ => {
+                git(&[OsStr::new("-C"), reg, OsStr::new("remote"), OsStr::new("add"), OsStr::new("origin"), OsStr::new(url)])?;
+            }
+        }
+        git(&[OsStr::new("-C"), reg, OsStr::new("pull"), OsStr::new("--ff-only")])?;
+        return Ok((registry, None));
+    }
+
+    let tmp = home.join(format!("registry.sync-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let clone = git(&[
+        OsStr::new("clone"),
+        OsStr::new("--depth"),
+        OsStr::new("1"),
+        OsStr::new(url),
+        tmp.as_os_str(),
+    ]);
+    if let Err(e) = clone {
+        let _ = fs::remove_dir_all(&tmp);
+        return Err(e);
+    }
+    if !tmp.join("index").is_dir() || !tmp.join("packages").is_dir() {
+        let _ = fs::remove_dir_all(&tmp);
+        return Err(Error("registry must contain `index/` and `packages/` directories".into()));
+    }
+
+    let mut backup = None;
+    if registry.exists() {
+        let b = home.join(format!("registry.backup-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&b);
+        if let Err(e) = fs::rename(&registry, &b) {
+            let _ = fs::remove_dir_all(&tmp);
+            return Err(Error(format!("cannot back up {}: {e}", registry.display())));
+        }
+        if let Err(e) = fs::rename(&tmp, &registry) {
+            let _ = fs::rename(&b, &registry);
+            let _ = fs::remove_dir_all(&tmp);
+            return Err(Error(format!("cannot move synced registry into place: {e}")));
+        }
+        backup = Some(b);
+    } else if let Err(e) = fs::rename(&tmp, &registry) {
+        let _ = fs::remove_dir_all(&tmp);
+        return Err(Error(format!("cannot move synced registry into place: {e}")));
+    }
+    Ok((registry, backup))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexFile {
@@ -513,5 +598,55 @@ mod tests {
         assert!(resolve(&reg, &manifest).is_err());
 
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn syncs_git_registry_and_pulls_updates() {
+        let base = std::env::temp_dir().join(format!("forge-sync-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let src = base.join("remote");
+        let home = base.join("home");
+        fs::create_dir_all(src.join("index")).unwrap();
+        fs::create_dir_all(src.join("packages")).unwrap();
+        fs::write(
+            src.join("index/demo.toml"),
+            "name = \"demo\"\ndescription = \"demo package\"\nversion = \"1.0.0\"\n",
+        )
+        .unwrap();
+        fs::write(src.join("packages/demo-1.0.0.emb"), "// demo\n").unwrap();
+        let run = |dir: &Path, args: &[&str]| {
+            let ok = Command::new("git").current_dir(dir).args(args).status().unwrap().success();
+            assert!(ok, "git {args:?} failed");
+        };
+        run(&src, &["init", "-q"]);
+        run(&src, &["config", "user.email", "test@example.com"]);
+        run(&src, &["config", "user.name", "test"]);
+        run(&src, &["add", "."]);
+        run(&src, &["commit", "-q", "-m", "initial"]);
+
+        let prev_home = std::env::var_os("FORGE_HOME");
+        unsafe { std::env::set_var("FORGE_HOME", &home) };
+        // Existing non-git registry is backed up, not deleted.
+        fs::create_dir_all(home.join("registry/index")).unwrap();
+        fs::write(home.join("registry/index/old.toml"), "name = \"old\"\n").unwrap();
+
+        let url = src.to_string_lossy().to_string();
+        let (reg, backup) = sync_registry(&url).unwrap();
+        assert_eq!(reg, home.join("registry"));
+        assert!(reg.join("index/demo.toml").is_file());
+        assert!(backup.unwrap().join("index/old.toml").is_file());
+
+        fs::write(src.join("index/new.toml"), "name = \"new\"\n").unwrap();
+        run(&src, &["add", "."]);
+        run(&src, &["commit", "-q", "-m", "update"]);
+        let (_, backup) = sync_registry(&url).unwrap();
+        assert!(backup.is_none());
+        assert!(reg.join("index/new.toml").is_file());
+
+        match prev_home {
+            Some(v) => unsafe { std::env::set_var("FORGE_HOME", v) },
+            None => unsafe { std::env::remove_var("FORGE_HOME") },
+        }
+        let _ = fs::remove_dir_all(&base);
     }
 }

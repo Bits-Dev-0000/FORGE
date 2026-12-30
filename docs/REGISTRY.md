@@ -1,8 +1,8 @@
 # Package Registry
 
-> Status: **Local file-based registry implemented.** There is no HTTP server or network client yet.
+> Status: **Local directory registry with git sync implemented.** There is no built-in HTTP client; `forge registry sync <url>` uses system `git`.
 
-Forge reads package metadata and payloads from a local registry directory under the Forge home:
+Forge reads package metadata and payloads from a registry directory under the Forge home:
 
 ```text
 <forge_home>/registry/
@@ -42,10 +42,33 @@ On first use Forge writes these packages:
 | `math` | `0.1.0`, `0.2.0` | — |
 | `text` | `1.0.0` | — |
 
+## Syncing from an online (git-hosted) registry
+
+Host the registry as a git repository (for example on GitHub) whose root contains `index/` and `packages/`:
+
+```text
+my-ember-registry/
+├── index/<name>.toml
+└── packages/<name>-<version>.emb
+```
+
+Then point Forge at it:
+
+```console
+$ forge registry sync https://github.com/<you>/<repo>.git
+$ forge search http
+$ forge add serde
+```
+
+Behavior:
+
+- If `<forge_home>/registry/.git` exists, Forge sets `origin` to the URL and runs `git pull --ff-only`.
+- Otherwise Forge clones shallow (`git clone --depth 1`) into a temporary directory, checks that `index/` and `packages/` exist, and moves it into place.
+- If a non-git local registry already exists, it is kept as `<forge_home>/registry.backup-<pid>` and the backup path is printed. Nothing is deleted.
+- `forge search`, `add`, `install`, `update`, `info`, and `tree` all read the synced registry directory.
+
+Publishing to a shared registry means committing updated `index/*.toml` and `packages/*.emb` files (with matching `sha256:` checksums) and pushing. Publishing commands, authentication, and deduplication are not implemented.
+
 ## Integrity
 
-Downloads/payload reads are hashed with SHA-256 and compared with the expected checksum from the index or `forge.lock`; mismatches abort installation. Verified bytes are stored in the content-addressed cache at `<forge_home>/pkg/cache/<hex>`.
-
-## Relationship to the planned HTTP registry
-
-The intended public endpoint remains `https://registry.forge.dev`, with publishing, authentication, mirrors, and archive downloads still unimplemented. The local layout mirrors the planned index structure so an HTTP client can be added behind `Registry` later.
+Payload reads are hashed with SHA-256 and compared with the expected checksum from the index or `forge.lock`; mismatches abort installation. Verified bytes are stored in the content-addressed cache at `<forge_home>/pkg/cache/<hex>`.

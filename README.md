@@ -18,7 +18,7 @@ Instead of requiring developers to manage separate tools for project creation, c
 
 - **Unified CLI:** One command for the complete development workflow.
 - **Project Management:** Create and initialize Ember projects.
-- **Build System:** Build and manage compilation artifacts.
+- **Build System:** Build and run projects with the real `emberc` compiler.
 - **Package Manager:** Add, remove, install, and update dependencies.
 - **Dependency Resolver:** PubGrub-inspired dependency resolution.
 - **Lockfile:** Reproducible dependency installation.
@@ -168,7 +168,7 @@ lock_version = 1
 [[package]]
 name = "serde"
 version = "1.0.219"
-source = "registry+https://registry.forge.dev"
+source = "registry"
 checksum = "sha256:..."
 ```
 
@@ -312,13 +312,13 @@ The language specification, compiler, type checker, ownership system, code gener
 **Forge repository:**
 The CLI, project management, compiler integration, package manager, dependency resolution, registry, and build orchestration.
 
-Forge integrates with Ember using a versioned compiler interface. Compiler integration must remain compatible with supported Ember releases.
+`forge check`, `forge build`, and `forge run` invoke the real Ember compiler (`emberc`). Forge finds it from `EMBERC`, then `PATH`, then next to `forge`, then `EMBER/target/{release,debug}` in ancestor directories. Compiler diagnostics are passed through unchanged.
 
 Repository: [Ember](https://github.com/YOUR_USERNAME/ember-lang)
 
 ## Project Status
 
-All CLI commands are implemented. Forge includes a small, self-contained Ember language subset (lexer, parser, interpreter, formatter, doc generator) and a local, file-based package registry with a backtracking resolver and lockfile. Network registry access (the planned registry at `registry.forge.dev`) and integration with the full Ember compiler are not implemented yet; see [`docs/`](docs/) for exact behavior and limitations.
+All CLI commands are implemented. `forge check`, `build`, and `run` use the real `emberc` compiler; `forge test`, `fmt`, and `doc` use a small built-in Ember subset. Packages come from a local registry directory (seeded on first use) that can be synced from any git-hosted registry repository with `forge registry sync <url>`. There is no built-in HTTP client. See [`docs/`](docs/) for exact behavior and limitations.
 
 ## Contributing
 

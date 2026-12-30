@@ -1,6 +1,6 @@
 # Package Manager
 
-`forge add`, `remove`, `install`, `update`, `search`, `info`, and `tree` are implemented in `forge-package`. Packages come from a local, file-based registry seeded on first use (see [REGISTRY.md](REGISTRY.md)); there is no HTTP client yet.
+`forge add`, `remove`, `install`, `update`, `search`, `info`, and `tree` are implemented in `forge-package`. Packages come from a local registry directory under `~/.forge/registry`, seeded on first use or synced from a git-hosted registry with `forge registry sync <url>` (see [REGISTRY.md](REGISTRY.md)). There is no built-in HTTP client; syncing uses system `git`.
 
 ## Workflow
 
@@ -33,7 +33,7 @@ All dependencies are registry requirements:
 serde = "^1.0"
 ```
 
-`source` in `forge.lock` is `registry+https://registry.forge.dev` (the nominal registry URL; payloads are currently read from the local registry directory). Git and path sources are not supported.
+`source` in `forge.lock` is `registry`, meaning the local registry directory (seeded or synced with `forge registry sync <url>`). Per-package git and path sources are not supported.
 
 ## Version requirements
 

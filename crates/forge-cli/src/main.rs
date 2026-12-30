@@ -50,6 +50,17 @@ enum Command {
         #[command(subcommand)]
         command: CacheCommand,
     },
+    /// Manage the package registry
+    Registry {
+        #[command(subcommand)]
+        command: RegistryCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum RegistryCommand {
+    /// Clone or update the registry from a git URL
+    Sync { url: String },
 }
 
 #[derive(Subcommand)]
@@ -82,11 +93,7 @@ fn run() -> Result<()> {
         }
         Command::Check => {
             let manifest = Manifest::load(&cwd)?;
-            let entry = cwd.join(&manifest.build.entry);
-            if !entry.is_file() {
-                return Err(Error(format!("entry file `{}` not found", manifest.build.entry)));
-            }
-            forge_build::parse_file(&entry)?;
+            forge_build::check(&cwd, &manifest)?;
             println!(
                 "Checked {} {}: ok ({} dependencies)",
                 manifest.package.name,
@@ -182,6 +189,15 @@ fn run() -> Result<()> {
         Command::Tree => {
             print!("{}", forge_package::tree(&cwd)?);
         }
+        Command::Registry { command } => match command {
+            RegistryCommand::Sync { url } => {
+                let (path, backup) = forge_package::sync_registry(&url)?;
+                println!("Synced registry to {}", path.display());
+                if let Some(backup) = backup {
+                    println!("Previous local registry backed up to {}", backup.display());
+                }
+            }
+        },
         Command::Cache { command } => match command {
             CacheCommand::Path => println!("{}", forge_cache::cache_dir()?.display()),
             CacheCommand::Clean => {

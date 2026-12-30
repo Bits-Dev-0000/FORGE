@@ -6,8 +6,11 @@ pub mod parser;
 use forge_config::Manifest;
 use forge_core::{Error, Result};
 use parser::{Item, Module};
+use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// Recursively collect `.emb` files, skipping `target`, `.git`, and `.forge`.
 pub fn emb_files(root: &Path) -> Result<Vec<PathBuf>> {
@@ -53,50 +56,104 @@ fn rel(dir: &Path, path: &Path) -> String {
     path.strip_prefix(dir).unwrap_or(path).display().to_string().replace('\\', "/")
 }
 
-/// Validate sources and write a build artifact to `target/<optimization>/<name>.artifact`.
+fn exe_name(stem: &str) -> String {
+    format!("{stem}{}", env::consts::EXE_SUFFIX)
+}
+
+fn find_on_path(name: &str) -> Option<PathBuf> {
+    let path = env::var_os("PATH")?;
+    env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Locate the real `emberc`: `EMBERC`, then `PATH`, then nearby `EMBER` builds.
+pub fn find_emberc() -> Result<PathBuf> {
+    if let Some(p) = env::var_os("EMBERC") {
+        let p = PathBuf::from(p);
+        if p.is_file() {
+            return Ok(p);
+        }
+        return Err(Error(format!("EMBERC points to `{}`, which is not a file", p.display())));
+    }
+    let name = exe_name("emberc");
+    if let Some(p) = find_on_path(&name) {
+        return Ok(p);
+    }
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if dir.join(&name).is_file() {
+                return Ok(dir.join(&name));
+            }
+            roots.extend(dir.ancestors().map(Path::to_path_buf));
+        }
+    }
+    if let Ok(cwd) = env::current_dir() {
+        roots.extend(cwd.ancestors().map(Path::to_path_buf));
+    }
+    for root in roots {
+        for profile in ["release", "debug"] {
+            let candidate = root.join("EMBER").join("target").join(profile).join(&name);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+    Err(Error(
+        "cannot find `emberc`; build EMBER or set EMBERC to emberc.exe".into(),
+    ))
+}
+
+fn run_emberc(args: &[&std::ffi::OsStr]) -> Result<()> {
+    let emberc = find_emberc()?;
+    let status = Command::new(&emberc).args(args).status()?;
+    if !status.success() {
+        let code = status.code().map(|c| c.to_string()).unwrap_or_else(|| "signal".into());
+        return Err(Error(format!("emberc failed (exit {code})")));
+    }
+    Ok(())
+}
+
+/// Type-check the entry file with the real `emberc`.
+pub fn check(dir: &Path, manifest: &Manifest) -> Result<()> {
+    let entry = dir.join(&manifest.build.entry);
+    if !entry.is_file() {
+        return Err(Error(format!("entry file `{}` not found", manifest.build.entry)));
+    }
+    let entry: OsString = entry.into_os_string();
+    run_emberc(&[std::ffi::OsStr::new("check"), entry.as_os_str()])
+}
+
+/// Compile the entry file with `emberc` to `target/<optimization>/<name><EXE_SUFFIX>`.
 pub fn build(dir: &Path, manifest: &Manifest) -> Result<PathBuf> {
     let entry = dir.join(&manifest.build.entry);
     if !entry.is_file() {
         return Err(Error(format!("entry file `{}` not found", manifest.build.entry)));
     }
-    let entry_module = parse_file(&entry)?;
-    if !entry_module.items.iter().any(|i| matches!(i, Item::Fn(f) if f.name == "main")) {
-        return Err(Error(format!(
-            "{}: no `main` function found",
-            manifest.build.entry
-        )));
-    }
-
-    let mut files = vec![rel(dir, &entry)];
-    for path in emb_files(&dir.join("src"))? {
-        parse_file(&path)?;
-        let r = rel(dir, &path);
-        if !files.contains(&r) {
-            files.push(r);
-        }
-    }
-
     let out_dir = dir.join("target").join(&manifest.build.optimization);
     fs::create_dir_all(&out_dir)?;
-    let artifact = out_dir.join(format!("{}.artifact", manifest.package.name));
-    let body = format!(
-        "forge-artifact-v1\nname={}\nversion={}\nentry={}\ntarget={}\nfiles={}\n",
-        manifest.package.name,
-        manifest.package.version,
-        manifest.build.entry,
-        manifest.build.target,
-        files.join(",")
-    );
-    fs::write(&artifact, body)?;
-    Ok(artifact)
+    let exe = out_dir.join(exe_name(&manifest.package.name));
+    let entry = entry.into_os_string();
+    let exe_arg = exe.as_os_str().to_os_string();
+    run_emberc(&[
+        std::ffi::OsStr::new("build"),
+        entry.as_os_str(),
+        std::ffi::OsStr::new("-o"),
+        exe_arg.as_os_str(),
+    ])?;
+    Ok(exe)
 }
 
-/// Build, then execute the entry file's `main` function.
+/// Build with `emberc`, then execute the produced binary in the project directory.
 pub fn run(dir: &Path, manifest: &Manifest) -> Result<()> {
-    build(dir, manifest)?;
-    let entry = dir.join(&manifest.build.entry);
-    let module = parse_file(&entry)?;
-    eval::run_main(&module).map_err(|e| Error(format!("runtime error: {e}")))
+    let exe = build(dir, manifest)?;
+    let status = Command::new(&exe).current_dir(dir).status()?;
+    if !status.success() {
+        let code = status.code().map(|c| c.to_string()).unwrap_or_else(|| "signal".into());
+        return Err(Error(format!("program exited with status {code}")));
+    }
+    Ok(())
 }
 
 /// Run every `fn test_*` in `tests/**/*.emb`. Returns (passed, failed).

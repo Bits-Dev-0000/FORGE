@@ -16,7 +16,7 @@ lock_version = 1
 [[package]]
 name = "serde"
 version = "1.0.219"
-source = "registry+https://registry.forge.dev"
+source = "registry"
 checksum = "sha256:..."
 ```
 

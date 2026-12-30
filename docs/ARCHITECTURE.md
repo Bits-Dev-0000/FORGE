@@ -23,8 +23,8 @@ forge/
 | `forge-config` | `Manifest`, `Package`, `Build`, `Lockfile`, `LockedPackage`; TOML load/validate/save. | `forge-core`, `serde`, `toml` |
 | `forge-project` | `create(parent, name)` and `init(dir, name)`; renders `forge.toml` and the starter `src/main.emb`. | `forge-core`, `forge-config` |
 | `forge-cache` | Cache directory (`<forge_home>/pkg/cache`), `store()`, and `clean()`. | `forge-core` |
-| `forge-build` | Self-contained Ember subset: lexer, parser, tree-walk interpreter, formatter, doc generator; `build`, `run`, `test`, `format_project`, `doc`. | `forge-core`, `forge-config` |
-| `forge-package` | Seeded local registry, version requirements, backtracking resolver, install/update/add/remove/search/info/tree. | `forge-core`, `forge-config`, `forge-cache`, `serde`, `toml` |
+| `forge-build` | Real compiler driver: `find_emberc`, `check`, `build`, `run` (invoke `emberc`). Built-in Ember subset: lexer, parser, tree-walk interpreter, formatter, doc generator for `test`/`fmt`/`doc`. | `forge-core`, `forge-config` |
+| `forge-package` | Local registry directory, `sync_registry` (git clone/pull), version requirements, backtracking resolver, install/update/add/remove/search/info/tree. | `forge-core`, `forge-config`, `forge-cache`, `serde`, `toml` |
 | `forge-cli` | Defines the CLI surface with clap and maps commands to crate functions. | all of the above |
 
 Dependency direction is one-way: crates never depend on `forge-cli`.
@@ -38,7 +38,7 @@ user
 forge-cli
   ├── forge-project ──► writes forge.toml, src/main.emb (greeting program)
   ├── forge-config  ──► reads/validates/saves forge.toml and forge.lock
-  ├── forge-build   ──► lex/parse/eval/fmt/doc; writes target/
+  ├── forge-build   ──► emberc (check/build/run) + subset eval/fmt/doc; writes target/
   ├── forge-package ──► registry + resolver ──► forge-cache (<forge_home>/pkg/cache)
   └── forge-cache   ──► cache path / clean
 ```
@@ -62,7 +62,7 @@ The location is `<home>/.forge` (`HOME` or `USERPROFILE`), overridable with the 
 
 ## Relationship with Ember
 
-Forge currently contains a minimal, self-contained Ember language implementation in `forge-build` so every CLI command works end to end without an external compiler. It is not the full Ember language: no type checker, modules, structs, or code generation — `build` produces a metadata artifact and `run` interprets the entry file. Replacing this with the real Ember compiler behind a versioned interface remains future work.
+Forge is a separate repository from Ember. `forge check`, `forge build`, and `forge run` locate and invoke the real `emberc` from the Ember repository (see `docs/CLI.md` for discovery order). `forge test`, `forge fmt`, and `forge doc` still use the minimal Ember subset in `forge-build`; they do not compile or type-check with the full compiler.
 
 ## Build constraints
 
