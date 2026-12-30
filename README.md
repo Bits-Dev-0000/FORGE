@@ -314,7 +314,7 @@ The CLI, project management, compiler integration, package manager, dependency r
 
 `forge check`, `forge build`, and `forge run` invoke the real Ember compiler (`emberc`). Forge finds it from `EMBERC`, then `PATH`, then next to `forge`, then `EMBER/target/{release,debug}` in ancestor directories. Compiler diagnostics are passed through unchanged.
 
-Repository: [Ember](https://github.com/YOUR_USERNAME/ember-lang)
+Repository: [Ember](https://github.com/Bits-Dev-0000/EMBER)
 
 ## Project Status
 
