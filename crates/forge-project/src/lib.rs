@@ -3,7 +3,10 @@ use forge_core::{Error, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const MAIN_EMB: &str = "// Ember entry point\n";
+/// Starter entry program written by `new`/`init`.
+pub fn render_main(name: &str) -> String {
+    format!("fn main() {{\n    print(\"Hello from {name}!\");\n}}\n")
+}
 
 pub fn render_manifest(name: &str) -> String {
     format!(
@@ -48,7 +51,7 @@ fn write_project(dir: &Path, name: &str) -> Result<()> {
     fs::create_dir_all(dir.join("src"))
         .map_err(|e| Error(format!("cannot create {}: {e}", dir.display())))?;
     fs::write(dir.join(MANIFEST_FILE), render_manifest(name))?;
-    fs::write(dir.join("src").join("main.emb"), MAIN_EMB)?;
+    fs::write(dir.join("src").join("main.emb"), render_main(name))?;
     Ok(())
 }
 
@@ -64,7 +67,8 @@ mod tests {
 
         let dir = create(&parent, "hello-ember").unwrap();
         assert!(dir.join("forge.toml").exists());
-        assert!(dir.join("src").join("main.emb").exists());
+        let main = fs::read_to_string(dir.join("src").join("main.emb")).unwrap();
+        assert!(main.contains("print(\"Hello from Ember!\")"), "unexpected main.emb: {main}");
         assert!(create(&parent, "hello-ember").is_err());
 
         fs::remove_dir_all(&parent).unwrap();

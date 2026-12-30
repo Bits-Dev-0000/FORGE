@@ -1,12 +1,13 @@
 use forge_core::{Error, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
 pub const MANIFEST_FILE: &str = "forge.toml";
+pub const LOCKFILE: &str = "forge.lock";
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Manifest {
     pub package: Package,
     #[serde(default)]
@@ -15,16 +16,16 @@ pub struct Manifest {
     pub build: Build,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Package {
     pub name: String,
     pub version: String,
     pub edition: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Build {
     pub entry: String,
@@ -62,6 +63,52 @@ impl Manifest {
             return Err(Error("package.edition must not be empty".into()));
         }
         Ok(())
+    }
+
+    /// Write the manifest back to `<dir>/forge.toml`.
+    pub fn save(&self, dir: &Path) -> Result<()> {
+        let text = toml::to_string_pretty(self)
+            .map_err(|e| Error(format!("cannot serialize manifest: {e}")))?;
+        fs::write(dir.join(MANIFEST_FILE), text)
+            .map_err(|e| Error(format!("cannot write {}: {e}", dir.join(MANIFEST_FILE).display())))
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Lockfile {
+    pub lock_version: u32,
+    #[serde(default)]
+    pub package: Vec<LockedPackage>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct LockedPackage {
+    pub name: String,
+    pub version: String,
+    pub source: String,
+    pub checksum: String,
+}
+
+impl Lockfile {
+    /// Load `<dir>/forge.lock`; returns `Ok(None)` when the file does not exist.
+    pub fn load(dir: &Path) -> Result<Option<Lockfile>> {
+        let path = dir.join(LOCKFILE);
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let text = fs::read_to_string(&path)
+            .map_err(|e| Error(format!("cannot read {}: {e}", path.display())))?;
+        let lock: Lockfile = toml::from_str(&text)
+            .map_err(|e| Error(format!("invalid {}: {e}", path.display())))?;
+        Ok(Some(lock))
+    }
+
+    /// Write the lockfile to `<dir>/forge.lock`.
+    pub fn save(&self, dir: &Path) -> Result<()> {
+        let text = toml::to_string_pretty(self)
+            .map_err(|e| Error(format!("cannot serialize lockfile: {e}")))?;
+        fs::write(dir.join(LOCKFILE), text)
+            .map_err(|e| Error(format!("cannot write {}: {e}", dir.join(LOCKFILE).display())))
     }
 }
 

@@ -1,3 +1,4 @@
+use sha2::{Digest, Sha256};
 use std::env;
 use std::fmt;
 use std::path::PathBuf;
@@ -30,4 +31,14 @@ pub fn forge_home() -> Result<PathBuf> {
         .or_else(|| env::var_os("USERPROFILE"))
         .ok_or_else(|| Error("cannot determine home directory".into()))?;
     Ok(PathBuf::from(base).join(".forge"))
+}
+
+/// Lowercase hex SHA-256 digest of `bytes` (without the `sha256:` prefix).
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
 }

@@ -69,7 +69,7 @@ fn run() -> Result<()> {
             let dir = forge_project::create(&cwd, &name)?;
             println!("Created Ember project `{name}` at {}", dir.display());
             println!("  cd {name}");
-            println!("  forge check");
+            println!("  forge run");
         }
         Command::Init => {
             let name = cwd
@@ -86,12 +86,47 @@ fn run() -> Result<()> {
             if !entry.is_file() {
                 return Err(Error(format!("entry file `{}` not found", manifest.build.entry)));
             }
+            forge_build::parse_file(&entry)?;
             println!(
                 "Checked {} {}: ok ({} dependencies)",
                 manifest.package.name,
                 manifest.package.version,
                 manifest.dependencies.len()
             );
+        }
+        Command::Build => {
+            let manifest = Manifest::load(&cwd)?;
+            let artifact = forge_build::build(&cwd, &manifest)?;
+            let shown = artifact.strip_prefix(&cwd).unwrap_or(&artifact);
+            println!(
+                "Built {} v{} -> {}",
+                manifest.package.name,
+                manifest.package.version,
+                shown.display()
+            );
+        }
+        Command::Run => {
+            let manifest = Manifest::load(&cwd)?;
+            forge_build::run(&cwd, &manifest)?;
+        }
+        Command::Test => {
+            let manifest = Manifest::load(&cwd)?;
+            let (passed, failed) = forge_build::test(&cwd, &manifest)?;
+            if passed + failed == 0 {
+                println!("no tests found");
+            } else if failed > 0 {
+                return Err(Error(format!("{failed} test(s) failed")));
+            }
+        }
+        Command::Fmt => {
+            let (files, changed) = forge_build::format_project(&cwd)?;
+            println!("Formatted {files} file(s), {changed} changed");
+        }
+        Command::Doc => {
+            let manifest = Manifest::load(&cwd)?;
+            let path = forge_build::doc(&cwd, &manifest)?;
+            let shown = path.strip_prefix(&cwd).unwrap_or(&path);
+            println!("Generated docs at {}", shown.display());
         }
         Command::Clean => {
             let target: PathBuf = cwd.join("target");
@@ -101,6 +136,51 @@ fn run() -> Result<()> {
             } else {
                 println!("Nothing to clean");
             }
+        }
+        Command::Add { package } => {
+            let req = forge_package::add(&cwd, &package)?;
+            println!("Added `{package}` ({req})");
+        }
+        Command::Remove { package } => {
+            forge_package::remove(&cwd, &package)?;
+            println!("Removed `{package}`");
+        }
+        Command::Install => {
+            let n = forge_package::install(&cwd)?;
+            println!("Installed {n} package(s)");
+        }
+        Command::Update => {
+            let n = forge_package::update(&cwd)?;
+            println!("Updated {n} package(s)");
+        }
+        Command::Search { query } => {
+            let results = forge_package::search(&query)?;
+            if results.is_empty() {
+                println!("No packages found matching `{query}`");
+            }
+            for pkg in results {
+                let latest = pkg.latest().map(|v| v.version.as_str()).unwrap_or("-");
+                println!("{} {} - {}", pkg.name, latest, pkg.description);
+            }
+        }
+        Command::Info { package } => {
+            let pkg = forge_package::info(&package)?;
+            println!("{} - {}", pkg.name, pkg.description);
+            for v in &pkg.versions {
+                if v.dependencies.is_empty() {
+                    println!("  {} ({})", v.version, v.checksum);
+                } else {
+                    let deps: Vec<String> = v
+                        .dependencies
+                        .iter()
+                        .map(|(n, r)| format!("{n} {r}"))
+                        .collect();
+                    println!("  {} ({}) deps: {}", v.version, v.checksum, deps.join(", "));
+                }
+            }
+        }
+        Command::Tree => {
+            print!("{}", forge_package::tree(&cwd)?);
         }
         Command::Cache { command } => match command {
             CacheCommand::Path => println!("{}", forge_cache::cache_dir()?.display()),
@@ -112,24 +192,8 @@ fn run() -> Result<()> {
                 }
             }
         },
-        Command::Build => return not_yet("build"),
-        Command::Run => return not_yet("run"),
-        Command::Test => return not_yet("test"),
-        Command::Fmt => return not_yet("fmt"),
-        Command::Doc => return not_yet("doc"),
-        Command::Add { .. } => return not_yet("add"),
-        Command::Remove { .. } => return not_yet("remove"),
-        Command::Install => return not_yet("install"),
-        Command::Update => return not_yet("update"),
-        Command::Search { .. } => return not_yet("search"),
-        Command::Info { .. } => return not_yet("info"),
-        Command::Tree => return not_yet("tree"),
     }
     Ok(())
-}
-
-fn not_yet(cmd: &str) -> Result<()> {
-    Err(Error(format!("`forge {cmd}` is not implemented yet")))
 }
 
 fn main() -> ExitCode {

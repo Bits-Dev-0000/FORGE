@@ -1,46 +1,60 @@
 # Package Manager
 
-> Status: **Planned.** Only `forge cache path` and `forge cache clean` exist today. `add`, `remove`, `install`, `update`, `search`, `info`, and `tree` are placeholders.
+`forge add`, `remove`, `install`, `update`, `search`, `info`, and `tree` are implemented in `forge-package`. Packages come from a local, file-based registry seeded on first use (see [REGISTRY.md](REGISTRY.md)); there is no HTTP client yet.
 
-The package manager resolves dependencies, downloads packages from the registry, verifies them, and stores them in the global cache.
-
-## Planned workflow
+## Workflow
 
 1. **Read the manifest** — collect dependency requirements from `[dependencies]` in `forge.toml`.
-2. **Resolve** — compute a set of exact versions that satisfies every requirement. Resolution is PubGrub-inspired: it works on version ranges and reports conflicts with an explanation.
-3. **Check the lockfile** — if `forge.lock` already satisfies the manifest, reuse its exact versions instead of resolving again.
-4. **Fetch** — for each package not already in the cache, download it through the registry client.
-5. **Verify** — check the archive's SHA-256 against the expected checksum. Mismatches are rejected.
-6. **Store** — place the verified package in the content-addressed cache.
-7. **Write the lockfile** — record the resolved versions, sources, and checksums in `forge.lock`.
+2. **Resolve** — backtracking search picks the highest version satisfying every requirement (direct and transitive), with one version per package name. Conflicts are reported with the requirement and who asked for it.
+3. **Check the lockfile** — `forge install` reuses `forge.lock` when every locked package still exists with the same checksum, satisfies the manifest, and satisfies its own dependency constraints. Otherwise it resolves again.
+4. **Fetch** — read the package payload (`<name>-<version>.emb`) from the registry.
+5. **Verify** — hash the payload and compare with the index checksum; mismatches abort.
+6. **Store** — write verified bytes to the content-addressed cache (`<forge_home>/pkg/cache/<hex>`), skipping writes for files already cached.
+7. **Write the lockfile** — record name, version, source, and checksum in `forge.lock`.
 
 ## Command behavior
 
 | Command | Behavior |
 |---|---|
-| `forge add <package>` | Add the latest compatible version to `[dependencies]`, resolve, install, and update `forge.lock`. |
-| `forge remove <package>` | Remove the entry from `[dependencies]`, then re-resolve and update `forge.lock`. |
-| `forge install` | Install exactly what `forge.lock` specifies; resolve first if the lockfile is missing or stale. |
-| `forge update` | Ignore the lockfile, resolve the newest versions allowed by `forge.toml`, and rewrite `forge.lock`. |
-| `forge search <query>` | Query the registry for matching packages. |
-| `forge info <package>` | Show metadata for a package: versions, description, source. |
-| `forge tree` | Print the resolved dependency graph as a tree. |
+| `forge add <package>` | `<package>` is `<name>` or `<name>@<requirement>`. Bare names use `^<latest>`. Adds/updates the entry in `forge.toml`, then resolves and installs. |
+| `forge remove <package>` | Removes the entry from `[dependencies]`, then re-resolves and installs. Fails if the package is not a direct dependency. |
+| `forge install` | Installs exactly what `forge.lock` specifies when it is still valid; resolves first if the lockfile is missing or stale. |
+| `forge update` | Ignores the lockfile, resolves the newest versions allowed by `forge.toml`, and rewrites `forge.lock`. |
+| `forge search <query>` | Case-insensitive substring match on package name or description. |
+| `forge info <package>` | Prints description and all versions with checksums and dependencies. |
+| `forge tree` | Prints the resolved dependency tree using the lockfile when valid, otherwise a fresh resolution. Shared/cyclic nodes are marked `(*)`. |
 
 ## Dependency sources
 
-The initial design supports registry dependencies:
+All dependencies are registry requirements:
 
 ```toml
 [dependencies]
 serde = "^1.0"
 ```
 
-The registry defaults to `https://registry.forge.dev`. Other source kinds (git, local path) are not designed yet.
-
-## Cache
-
-Packages are cached under `<forge_home>/pkg/cache/` in a content-addressed layout, keyed by checksum. `forge cache clean` removes the cache; it is always safe to do so because packages can be re-downloaded.
+`source` in `forge.lock` is `registry+https://registry.forge.dev` (the nominal registry URL; payloads are currently read from the local registry directory). Git and path sources are not supported.
 
 ## Version requirements
 
-The manifest stores requirements as strings such as `^1.0`. The exact grammar (caret, tilde, comparison operators, wildcards) will be specified together with the resolver.
+A requirement is a comma-separated list of constraints, all of which must match:
+
+| Form | Meaning |
+|---|---|
+| `*` | Any version. |
+| `^1.2.3` | `>=1.2.3, <2.0.0`; for `0.y.z` the upper bound is `0.(y+1).0`; for `0.0.z` it is `0.0.(z+1)`. |
+| `~1.2.3` | `>=1.2.3, <1.3.0`. |
+| `=1.2.3` | Exactly that version (partials fill missing parts with zero). |
+| `>=`, `<=`, `>`, `<` | Direct comparison against the given (possibly partial) version. |
+| `1`, `1.2` | Bare partial version: `1` means `>=1.0.0, <2.0.0`; `1.2` means `>=1.2.0, <1.3.0`. |
+| `1.2.3` | Bare full version: exactly that version. |
+
+## Cache
+
+Packages are cached under `<forge_home>/pkg/cache/` keyed by the SHA-256 hex digest (without the `sha256:` prefix). `forge cache clean` removes the cache; it is always safe because packages can be read from the registry again.
+
+## Limitations
+
+- Resolution is a simple backtracking search over the seeded catalog, not PubGrub; error messages list the conflicting requirements but do not produce a full derivation graph.
+- Only one version per package name is selected.
+- Payloads are plain text files; there is no archive format or unpacking.

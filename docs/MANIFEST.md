@@ -40,7 +40,7 @@ A table mapping package name to a version requirement string.
 serde = "^1.0"
 ```
 
-Version requirements are currently stored as strings; their interpretation is defined by the planned dependency resolver.
+Version requirements are strings interpreted by the resolver: `*`, `^`, `~`, `=`, `>=`, `<=`, `>`, `<`, bare partial/full versions, and comma-separated lists (see [PACKAGE_MANAGER.md](PACKAGE_MANAGER.md)). `forge add` rewrites the manifest, preserving fields and defaults for `[build]`.
 
 ## `[build]` (optional)
 
@@ -60,7 +60,7 @@ Missing keys in `[build]` fall back to the defaults above.
 - Missing required fields or sections.
 - Invalid `package.name` or `package.version`.
 - An empty `package.edition`.
-- A missing `build.entry` file (checked by `forge check`).
+- A missing `build.entry` file, or an entry that fails to parse (checked by `forge check`, `build`, `run`, `doc`).
 
 ## Generated manifest
 
@@ -77,4 +77,12 @@ description = "My Ember application"
 entry = "src/main.emb"
 target = "native"
 optimization = "development"
+```
+
+and `src/main.emb` containing a greeting program:
+
+```ember
+fn main() {
+    print("Hello from <name>!");
+}
 ```

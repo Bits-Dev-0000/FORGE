@@ -14,3 +14,5 @@ forge-core.workspace = true
 forge-config.workspace = true
 forge-project.workspace = true
 forge-cache.workspace = true
+forge-build.workspace = true
+forge-package.workspace = true

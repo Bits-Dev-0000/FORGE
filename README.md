@@ -30,16 +30,18 @@ Instead of requiring developers to manage separate tools for project creation, c
 
 ## Installation
 
-Planned installation command:
+Build from source:
 
 ```bash
-# Installation instructions will be added
-# when the first release is available.
+cargo build --release
+# binary at target/release/forge (target/release/forge.exe on Windows)
 ```
+
+Documentation for each subsystem lives in [`docs/`](docs/).
 
 ## Quick Start
 
-Create a new Ember project:
+Create a new Ember project (its `src/main.emb` greets you with `Hello from hello-ember!`):
 
 ```bash
 forge new hello-ember
@@ -255,8 +257,6 @@ forge/
 │   ├── forge-config/
 │   ├── forge-project/
 │   ├── forge-package/
-│   ├── forge-registry/
-│   ├── forge-resolver/
 │   ├── forge-build/
 │   └── forge-cache/
 │
@@ -318,9 +318,7 @@ Repository: [Ember](https://github.com/YOUR_USERNAME/ember-lang)
 
 ## Project Status
 
-🚧 **Under Development**
-
-Forge is currently a planned toolchain. Commands, registry infrastructure, and package management features will be implemented incrementally.
+All CLI commands are implemented. Forge includes a small, self-contained Ember language subset (lexer, parser, interpreter, formatter, doc generator) and a local, file-based package registry with a backtracking resolver and lockfile. Network registry access (the planned registry at `registry.forge.dev`) and integration with the full Ember compiler are not implemented yet; see [`docs/`](docs/) for exact behavior and limitations.
 
 ## Contributing
 

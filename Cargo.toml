@@ -6,6 +6,8 @@ members = [
     "crates/forge-config",
     "crates/forge-project",
     "crates/forge-cache",
+    "crates/forge-build",
+    "crates/forge-package",
 ]
 
 [workspace.package]
@@ -18,7 +20,10 @@ license = "Apache-2.0"
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
+sha2 = "0.10"
 forge-core = { path = "crates/forge-core" }
 forge-config = { path = "crates/forge-config" }
 forge-project = { path = "crates/forge-project" }
 forge-cache = { path = "crates/forge-cache" }
+forge-build = { path = "crates/forge-build" }
+forge-package = { path = "crates/forge-package" }

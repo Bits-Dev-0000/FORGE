@@ -1,48 +1,51 @@
 # Package Registry
 
-> Status: **Planned.** No registry client or server exists yet.
+> Status: **Local file-based registry implemented.** There is no HTTP server or network client yet.
 
-The registry stores package metadata and release archives and serves them over HTTP.
-
-## Proposed endpoint
+Forge reads package metadata and payloads from a local registry directory under the Forge home:
 
 ```text
-https://registry.forge.dev
+<forge_home>/registry/
+├── index/<name>.toml
+└── packages/<name>-<version>.emb
 ```
 
-## Concepts
+The directory is seeded automatically the first time a registry operation runs and `registry/index/` does not exist.
 
-- **Package** — identified by name, containing one or more published versions.
-- **Version** — an immutable release with a version number, checksum, and archive URL.
-- **Archive** — source tarball for a single version.
-- **Index** — metadata for all packages, cached locally under `<forge_home>/registry/index/`.
+## Index format
 
-## Planned client operations
+```toml
+name = "http"
+description = "HTTP client and server utilities"
 
-| Operation | Used by |
-|---|---|
-| Search packages by name or keyword | `forge search` |
-| Fetch package metadata and version list | `forge info`, dependency resolution |
-| Download a version archive | `forge install`, `forge update` |
-| Verify the archive checksum | Package installation |
+[[versions]]
+version = "0.3.0"
+checksum = "sha256:<hex>"
+dependencies = { serde = "^1.0" }
+```
+
+`dependencies` may be omitted for packages with no dependencies. `forge search` lists all valid index files and filters by name/description; `forge info` prints one index.
+
+## Payloads
+
+Each version has a payload file `packages/<name>-<version>.emb`. The checksum in the index is `sha256:<hex>` of the raw file bytes and is verified before the bytes are stored in the cache. Payloads are placeholder comment text; Forge does not compile or link them.
+
+## Seeded catalog
+
+On first use Forge writes these packages:
+
+| Package | Versions | Dependencies |
+|---|---|---|
+| `serde` | `1.0.0`, `1.0.219` | — |
+| `http` | `0.2.0`, `0.3.0` | `0.3.0` depends on `serde ^1.0` |
+| `json` | `1.0.0` | `serde ^1.0` |
+| `math` | `0.1.0`, `0.2.0` | — |
+| `text` | `1.0.0` | — |
 
 ## Integrity
 
-Every published version has a `sha256` checksum. Downloaded archives are hashed and compared against the checksum before being unpacked. Packages are stored in the content-addressed cache under `<forge_home>/pkg/cache/`.
+Downloads/payload reads are hashed with SHA-256 and compared with the expected checksum from the index or `forge.lock`; mismatches abort installation. Verified bytes are stored in the content-addressed cache at `<forge_home>/pkg/cache/<hex>`.
 
-## Local layout
+## Relationship to the planned HTTP registry
 
-```text
-.forge/
-├── registry/
-│   └── index/        # cached registry metadata
-├── pkg/
-│   └── cache/        # content-addressed package archives
-└── downloads/        # temporary downloads before verification
-```
-
-## Open questions
-
-- Authentication and publishing (`forge publish`, tokens in `credentials/`).
-- Registry API request/response schema.
-- Mirror and offline configuration in `config.toml`.
+The intended public endpoint remains `https://registry.forge.dev`, with publishing, authentication, mirrors, and archive downloads still unimplemented. The local layout mirrors the planned index structure so an HTTP client can be added behind `Registry` later.
