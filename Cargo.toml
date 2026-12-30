@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/forge-cli",
+    "crates/forge-core",
+    "crates/forge-config",
+    "crates/forge-project",
+    "crates/forge-cache",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+# No `color`: avoids the windows-sys dependency, which needs MinGW's dlltool to build.
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+forge-core = { path = "crates/forge-core" }
+forge-config = { path = "crates/forge-config" }
+forge-project = { path = "crates/forge-project" }
+forge-cache = { path = "crates/forge-cache" }
