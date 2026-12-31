@@ -12,8 +12,8 @@
 
 | Command | Notes |
 |---|---|
-| `forge new <name>` | Creates `<name>/Forge.toml` and `<name>/src/main.emb` with a starter program that prints `Hello from <name>!`. Fails if the directory exists or the name is invalid. |
-| `forge init` | Same layout in the current directory, using the current directory name as the package name. Fails if `Forge.toml` exists. |
+| `forge new <name>` | Creates `<name>/Forge.toml`, `<name>/src/main.emb` (starter program that prints `Hello from <name>!`) and `<name>/.gitignore` (`/target/`). Runs `git init` when the directory is not already a git repository. Fails if the directory exists or the name is invalid. |
+| `forge init` | Same layout in the current directory, using the current directory name as the package name. Writes `.gitignore` if it is missing and runs `git init` if needed. Fails if `Forge.toml` exists. |
 
 Package names must start with a lowercase ASCII letter and contain only lowercase letters, digits, `-`, and `_`.
 
@@ -23,11 +23,30 @@ Package names must start with a lowercase ASCII letter and contain only lowercas
 |---|---|
 | `forge check` | Loads and validates `Forge.toml`, verifies the `build.entry` file exists, and runs `emberc check` on it. |
 | `forge clean` | Removes `target/` in the current directory if present. |
-| `forge build` | Compiles the `build.entry` file with the real Ember compiler (`emberc build <entry> -o <exe>`) and writes `target/<optimization>/<name>` (`.exe` on Windows). |
+| `forge build` | Compiles the `build.entry` file with the real Ember compiler (`emberc build <entry> -o <exe>`) and writes `target/<optimization>/<name>` (`.exe` on Windows). Prints `Built` when compiled and `Fresh` when cached. |
 | `forge run` | Builds with `emberc`, then runs the produced executable with the project directory as its working directory. Exits non-zero if the program exits non-zero. |
 | `forge test` | Runs every `fn test_*()` in `tests/**/*.emb` using Forge's built-in subset evaluator; prints per-test results and a summary. Exits non-zero if any test fails or prints `no tests found` when there are none. |
 | `forge fmt` | Parses and rewrites every `.emb` file in the project (skipping `target/`, `.git/`, and dot-directories) in canonical subset format. Files with syntax outside the built-in subset (`struct`, `enum`, `match`, generics, arrays, imports, type annotations) are left unchanged with a warning, and the command still succeeds. |
 | `forge doc` | Generates `target/doc/index.md` from `///` doc comments attached to functions in the project sources. |
+
+### Build cache and `target/` layout
+
+`forge build` is incremental. It hashes all `.emb` sources, `Forge.toml` build settings, and the `emberc` binary (path, size, mtime). When the hash is unchanged and the outputs exist, `emberc` is not run and the build prints `Fresh`. Any source or compiler change rebuilds and removes stale cache entries.
+
+`forge build` writes:
+
+```
+target/
+├── CACHEDIR.TAG                      # cache directory marker
+├── .fingerprint/
+│   └── <name>-<hash>.json            # inputs, compiler, artifact size, sources
+├── deps/
+│   └── <name>-<hash>.exe             # copy of the built artifact
+└── <optimization>/
+    └── <name>.exe                    # the runnable binary
+```
+
+`forge doc` adds `target/doc/index.md`. `forge clean` removes all of `target/`.
 
 ### Ember compiler discovery
 
@@ -64,7 +83,7 @@ See [PACKAGE_MANAGER.md](PACKAGE_MANAGER.md).
 | `forge search <query>` | Search registry names and descriptions. |
 | `forge info <package>` | Show package description, versions, checksums, and dependencies. |
 | `forge tree` | Print the dependency tree from the lockfile (or a fresh resolution). |
-| `forge registry sync <url>` | Clone a git-hosted registry into `<forge_home>/registry`, or fast-forward pull an existing git registry. Replaces a non-git local registry only after backing it up. |
+| `forge registry sync <url>` | Set the registry. For a hosted HTTP registry URL (default is `https://forge-registry.vercel.app`), saves it to `<forge_home>/registry-url`. For a git URL or local path, clones/updates into `<forge_home>/registry` and uses that directory. Replaces a non-git local registry only after backing it up. |
 
 ## Cache management
 

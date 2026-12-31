@@ -9,6 +9,159 @@ use std::process::{Command, Stdio};
 
 pub const REGISTRY_SOURCE: &str = "registry";
 
+/// Hosted Forge registry used when `FORGE_REGISTRY` and `<forge_home>/registry-url` are not set.
+pub const DEFAULT_REGISTRY_URL: &str = "https://forge-registry.vercel.app";
+pub const REGISTRY_URL_FILE: &str = "registry-url";
+
+/// Is `url` a hosted HTTP registry (not a git URL)?
+pub fn is_http_registry(url: &str) -> bool {
+    let u = url.trim();
+    (u.starts_with("http://") || u.starts_with("https://")) && !u.ends_with(".git")
+}
+
+/// Registry URL: `FORGE_REGISTRY` env, then `<forge_home>/registry-url`, then [`DEFAULT_REGISTRY_URL`].
+pub fn registry_url() -> Result<String> {
+    if let Ok(u) = std::env::var("FORGE_REGISTRY") {
+        let u = u.trim().to_string();
+        if !u.is_empty() {
+            return Ok(u);
+        }
+    }
+    let file = forge_home()?.join(REGISTRY_URL_FILE);
+    if file.is_file() {
+        let u = fs::read_to_string(&file)?.trim().to_string();
+        if !u.is_empty() {
+            return Ok(u);
+        }
+    }
+    Ok(DEFAULT_REGISTRY_URL.to_string())
+}
+
+/// Save the registry URL used by later commands.
+pub fn set_registry(url: &str) -> Result<()> {
+    let url = url.trim();
+    if url.is_empty() {
+        return Err(Error("registry URL is empty".into()));
+    }
+    let home = forge_home()?;
+    fs::create_dir_all(&home)?;
+    fs::write(home.join(REGISTRY_URL_FILE), format!("{url}\n"))?;
+    Ok(())
+}
+
+struct HttpResponse {
+    status: u16,
+    body: Vec<u8>,
+}
+
+/// GET a URL with the system `curl` (same approach as using system `git` for git registries).
+fn http_get(url: &str) -> Result<HttpResponse> {
+    let output = Command::new("curl")
+        .args(["-sS", "-L", "--max-time", "60", "-w", "\n%{http_code}", url])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| Error(format!("cannot run `curl`: {e}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(Error(format!("request to {url} failed: {}", stderr.trim())));
+    }
+    let stdout = output.stdout;
+    let Some(pos) = stdout.iter().rposition(|&b| b == b'\n') else {
+        return Err(Error(format!("invalid response from {url}")));
+    };
+    let status: u16 = std::str::from_utf8(&stdout[pos + 1..])
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .ok_or_else(|| Error(format!("invalid response from {url}")))?;
+    Ok(HttpResponse { status, body: stdout[..pos].to_vec() })
+}
+
+fn api_error(url: &str, resp: &HttpResponse) -> Error {
+    let text = String::from_utf8_lossy(&resp.body);
+    let text = text.trim();
+    let short: String = text.chars().take(300).collect();
+    if short.is_empty() {
+        Error(format!("registry request {url} failed with HTTP {}", resp.status))
+    } else {
+        Error(format!("registry request {url} failed with HTTP {}: {short}", resp.status))
+    }
+}
+
+fn encode_query(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+#[derive(Deserialize)]
+struct ApiDetail {
+    package: ApiPackage,
+}
+
+#[derive(Deserialize)]
+struct ApiPackage {
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    versions: Vec<ApiVersion>,
+}
+
+#[derive(Deserialize)]
+struct ApiVersion {
+    version: String,
+    #[serde(default)]
+    checksum: String,
+    #[serde(default)]
+    dependencies: BTreeMap<String, String>,
+    #[serde(default)]
+    yanked: bool,
+}
+
+#[derive(Deserialize)]
+struct ApiList {
+    #[serde(default)]
+    packages: Vec<ApiListItem>,
+    #[serde(default)]
+    total: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiListItem {
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    latest_version: Option<String>,
+}
+
+fn parse_detail(body: &[u8]) -> Result<IndexFile> {
+    let detail: ApiDetail =
+        serde_json::from_slice(body).map_err(|e| Error(format!("invalid registry response: {e}")))?;
+    Ok(IndexFile {
+        name: detail.package.name,
+        description: detail.package.description,
+        versions: detail
+            .package
+            .versions
+            .into_iter()
+            .filter(|v| !v.yanked)
+            .map(|v| IndexVersion {
+                version: v.version,
+                checksum: v.checksum,
+                dependencies: v.dependencies,
+            })
+            .collect(),
+    })
+}
+
 fn git(args: &[&OsStr]) -> Result<()> {
     let output = Command::new("git")
         .args(args)
@@ -50,6 +203,7 @@ pub fn sync_registry(url: &str) -> Result<(PathBuf, Option<PathBuf>)> {
             }
         }
         git(&[OsStr::new("-C"), reg, OsStr::new("pull"), OsStr::new("--ff-only")])?;
+        set_registry(url)?;
         return Ok((registry, None));
     }
 
@@ -124,9 +278,13 @@ pub struct ResolvedPkg {
     pub deps: BTreeMap<String, String>,
 }
 
+enum RegistrySource {
+    Local { index_dir: PathBuf, packages_dir: PathBuf },
+    Http { base: String },
+}
+
 pub struct Registry {
-    index_dir: PathBuf,
-    packages_dir: PathBuf,
+    source: RegistrySource,
 }
 
 /// Starter catalog written to the local registry the first time it is opened.
@@ -152,24 +310,44 @@ const SEED: &[(&str, &str, &[(&str, &[(&str, &str)])])] = &[
 ];
 
 impl Registry {
+    /// Open the configured registry: hosted HTTP registry (default) or a local directory
+    /// when `FORGE_REGISTRY` / `<forge_home>/registry-url` points to a git URL or local path.
     pub fn open() -> Result<Registry> {
-        Registry::open_at(&forge_home()?.join("registry"))
+        let url = registry_url()?;
+        if is_http_registry(&url) {
+            Ok(Registry::open_http(&url))
+        } else {
+            Registry::open_at(&forge_home()?.join("registry"))
+        }
+    }
+
+    pub fn open_http(base: &str) -> Registry {
+        Registry {
+            source: RegistrySource::Http { base: base.trim().trim_end_matches('/').to_string() },
+        }
     }
 
     pub fn open_at(base: &Path) -> Result<Registry> {
         let reg = Registry {
-            index_dir: base.join("index"),
-            packages_dir: base.join("packages"),
+            source: RegistrySource::Local {
+                index_dir: base.join("index"),
+                packages_dir: base.join("packages"),
+            },
         };
-        if !reg.index_dir.is_dir() {
-            reg.seed()?;
+        if let RegistrySource::Local { index_dir, .. } = &reg.source {
+            if !index_dir.is_dir() {
+                reg.seed()?;
+            }
         }
         Ok(reg)
     }
 
     fn seed(&self) -> Result<()> {
-        fs::create_dir_all(&self.index_dir)?;
-        fs::create_dir_all(&self.packages_dir)?;
+        let RegistrySource::Local { index_dir, packages_dir } = &self.source else {
+            return Ok(());
+        };
+        fs::create_dir_all(index_dir)?;
+        fs::create_dir_all(packages_dir)?;
         for (name, description, versions) in SEED {
             let mut index = IndexFile {
                 name: (*name).into(),
@@ -179,7 +357,7 @@ impl Registry {
             for (version, deps) in *versions {
                 let payload = format!("// {name} {version}\n// {description}\n");
                 let checksum = format!("sha256:{}", sha256_hex(payload.as_bytes()));
-                fs::write(self.packages_dir.join(format!("{name}-{version}.emb")), &payload)?;
+                fs::write(packages_dir.join(format!("{name}-{version}.emb")), &payload)?;
                 index.versions.push(IndexVersion {
                     version: (*version).into(),
                     checksum,
@@ -187,38 +365,129 @@ impl Registry {
                 });
             }
             let text = toml::to_string_pretty(&index).map_err(|e| Error(e.to_string()))?;
-            fs::write(self.index_dir.join(format!("{name}.toml")), text)?;
+            fs::write(index_dir.join(format!("{name}.toml")), text)?;
         }
         Ok(())
     }
 
     pub fn load(&self, name: &str) -> Result<Option<IndexFile>> {
-        let path = self.index_dir.join(format!("{name}.toml"));
-        if !path.is_file() {
-            return Ok(None);
+        match &self.source {
+            RegistrySource::Local { index_dir, .. } => {
+                let path = index_dir.join(format!("{name}.toml"));
+                if !path.is_file() {
+                    return Ok(None);
+                }
+                let text = fs::read_to_string(&path)?;
+                Ok(Some(toml::from_str(&text).map_err(|e| Error(format!("invalid registry index `{}`: {e}", path.display())))?))
+            }
+            RegistrySource::Http { base } => {
+                let url = format!("{base}/api/v1/packages/{name}");
+                let resp = http_get(&url)?;
+                if resp.status == 404 {
+                    return Ok(None);
+                }
+                if resp.status != 200 {
+                    return Err(api_error(&url, &resp));
+                }
+                Ok(Some(parse_detail(&resp.body)?))
+            }
         }
-        let text = fs::read_to_string(&path)?;
-        Ok(Some(toml::from_str(&text).map_err(|e| Error(format!("invalid registry index `{}`: {e}", path.display())))?))
     }
 
     pub fn list(&self) -> Result<Vec<IndexFile>> {
-        let mut out = Vec::new();
-        for entry in fs::read_dir(&self.index_dir)? {
-            let path = entry?.path();
-            if path.extension().is_some_and(|e| e == "toml") {
-                let text = fs::read_to_string(&path)?;
-                if let Ok(index) = toml::from_str::<IndexFile>(&text) {
-                    out.push(index);
+        match &self.source {
+            RegistrySource::Local { index_dir, .. } => {
+                let mut out = Vec::new();
+                for entry in fs::read_dir(index_dir)? {
+                    let path = entry?.path();
+                    if path.extension().is_some_and(|e| e == "toml") {
+                        let text = fs::read_to_string(&path)?;
+                        if let Ok(index) = toml::from_str::<IndexFile>(&text) {
+                            out.push(index);
+                        }
+                    }
                 }
+                out.sort_by(|a, b| a.name.cmp(&b.name));
+                Ok(out)
+            }
+            RegistrySource::Http { base } => {
+                let mut out = Vec::new();
+                let mut page = 1u64;
+                loop {
+                    let url = format!("{base}/api/v1/packages?limit=50&page={page}");
+                    let resp = http_get(&url)?;
+                    if resp.status != 200 {
+                        return Err(api_error(&url, &resp));
+                    }
+                    let list: ApiList = serde_json::from_slice(&resp.body)
+                        .map_err(|e| Error(format!("invalid registry response: {e}")))?;
+                    for item in &list.packages {
+                        out.push(list_item_to_index(item));
+                    }
+                    if list.packages.is_empty() || (page * 50) >= list.total {
+                        break;
+                    }
+                    page += 1;
+                }
+                Ok(out)
             }
         }
-        out.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(out)
+    }
+
+    pub fn search(&self, query: &str) -> Result<Vec<IndexFile>> {
+        match &self.source {
+            RegistrySource::Http { base } => {
+                let url = format!("{base}/api/v1/packages?limit=50&q={}", encode_query(query));
+                let resp = http_get(&url)?;
+                if resp.status != 200 {
+                    return Err(api_error(&url, &resp));
+                }
+                let list: ApiList = serde_json::from_slice(&resp.body)
+                    .map_err(|e| Error(format!("invalid registry response: {e}")))?;
+                Ok(list.packages.iter().map(list_item_to_index).collect())
+            }
+            RegistrySource::Local { .. } => {
+                let q = query.to_lowercase();
+                Ok(self
+                    .list()?
+                    .into_iter()
+                    .filter(|i| i.name.to_lowercase().contains(&q) || i.description.to_lowercase().contains(&q))
+                    .collect())
+            }
+        }
     }
 
     fn payload(&self, name: &str, version: &str) -> Result<Vec<u8>> {
-        let path = self.packages_dir.join(format!("{name}-{version}.emb"));
-        fs::read(&path).map_err(|e| Error(format!("cannot read {}: {e}", path.display())))
+        match &self.source {
+            RegistrySource::Local { packages_dir, .. } => {
+                let path = packages_dir.join(format!("{name}-{version}.emb"));
+                fs::read(&path).map_err(|e| Error(format!("cannot read {}: {e}", path.display())))
+            }
+            RegistrySource::Http { base } => {
+                let url = format!("{base}/api/v1/packages/{name}/{version}/download");
+                let resp = http_get(&url)?;
+                if resp.status != 200 {
+                    return Err(api_error(&url, &resp));
+                }
+                Ok(resp.body)
+            }
+        }
+    }
+}
+
+fn list_item_to_index(item: &ApiListItem) -> IndexFile {
+    IndexFile {
+        name: item.name.clone(),
+        description: item.description.clone(),
+        versions: item
+            .latest_version
+            .iter()
+            .map(|v| IndexVersion {
+                version: v.clone(),
+                checksum: String::new(),
+                dependencies: BTreeMap::new(),
+            })
+            .collect(),
     }
 }
 
@@ -497,13 +766,7 @@ pub fn remove(dir: &Path, name: &str) -> Result<()> {
 }
 
 pub fn search(query: &str) -> Result<Vec<IndexFile>> {
-    let reg = Registry::open()?;
-    let q = query.to_lowercase();
-    Ok(reg
-        .list()?
-        .into_iter()
-        .filter(|i| i.name.to_lowercase().contains(&q) || i.description.to_lowercase().contains(&q))
-        .collect())
+    Registry::open()?.search(query)
 }
 
 pub fn info(name: &str) -> Result<IndexFile> {
@@ -598,6 +861,67 @@ mod tests {
         assert!(resolve(&reg, &manifest).is_err());
 
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn http_registry_loads_index_and_payload() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let payload = b"fake-archive-bytes";
+        let checksum = format!("sha256:{}", sha256_hex(payload));
+        let detail = format!(
+            concat!(
+                "{{\"package\":{{\"name\":\"demo\",\"description\":\"Demo package\",",
+                "\"versions\":[",
+                "{{\"version\":\"1.0.0\",\"checksum\":\"{}\",\"yanked\":false,\"dependencies\":{{\"serde\":\"^1.0\"}}}},",
+                "{{\"version\":\"2.0.0\",\"checksum\":\"sha256:00\",\"yanked\":true,\"dependencies\":{{}}}}",
+                "]}}}}"
+            ),
+            checksum
+        );
+        let listing = "{\"packages\":[{\"name\":\"demo\",\"description\":\"Demo package\",\"latestVersion\":\"1.0.0\"}],\"total\":1,\"page\":1,\"limit\":100}";
+        let detail_for_server = detail.clone();
+        let payload_for_server = payload.to_vec();
+        let server = std::thread::spawn(move || {
+            for _ in 0..4 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req.split_whitespace().nth(1).unwrap_or("");
+                let (status, body): (&str, &[u8]) = if path == "/api/v1/packages/demo" {
+                    ("200 OK", detail_for_server.as_bytes())
+                } else if path == "/api/v1/packages/demo/1.0.0/download" {
+                    ("200 OK", &payload_for_server)
+                } else if path.starts_with("/api/v1/packages?") {
+                    ("200 OK", listing.as_bytes())
+                } else {
+                    ("404 Not Found", b"{\"error\":\"not found\"}")
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(body);
+            }
+        });
+
+        let base = format!("http://{addr}");
+        let reg = Registry::open_http(&base);
+        let index = reg.load("demo").unwrap().unwrap();
+        assert_eq!(index.versions.len(), 1);
+        assert_eq!(index.versions[0].version, "1.0.0");
+        assert_eq!(index.versions[0].dependencies["serde"], "^1.0");
+        assert!(reg.load("missing").unwrap().is_none());
+        let found = reg.search("demo").unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].latest().unwrap().version, "1.0.0");
+        let bytes = reg.payload("demo", "1.0.0").unwrap();
+        assert_eq!(format!("sha256:{}", sha256_hex(&bytes)), checksum);
     }
 
     #[test]

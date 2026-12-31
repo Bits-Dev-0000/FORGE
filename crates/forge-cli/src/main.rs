@@ -59,7 +59,7 @@ enum Command {
 
 #[derive(Subcommand)]
 enum RegistryCommand {
-    /// Clone or update the registry from a git URL
+    /// Set the registry URL (hosted HTTP registry or git registry URL)
     Sync { url: String },
 }
 
@@ -103,10 +103,11 @@ fn run() -> Result<()> {
         }
         Command::Build => {
             let manifest = Manifest::load(&cwd)?;
-            let artifact = forge_build::build(&cwd, &manifest)?;
+            let (artifact, fresh) = forge_build::build_cached(&cwd, &manifest)?;
             let shown = artifact.strip_prefix(&cwd).unwrap_or(&artifact);
             println!(
-                "Built {} v{} -> {}",
+                "{} {} v{} -> {}",
+                if fresh { "Fresh" } else { "Built" },
                 manifest.package.name,
                 manifest.package.version,
                 shown.display()
@@ -200,10 +201,15 @@ fn run() -> Result<()> {
         }
         Command::Registry { command } => match command {
             RegistryCommand::Sync { url } => {
-                let (path, backup) = forge_package::sync_registry(&url)?;
-                println!("Synced registry to {}", path.display());
-                if let Some(backup) = backup {
-                    println!("Previous local registry backed up to {}", backup.display());
+                if forge_package::is_http_registry(&url) {
+                    forge_package::set_registry(&url)?;
+                    println!("Registry set to {}", url.trim());
+                } else {
+                    let (path, backup) = forge_package::sync_registry(&url)?;
+                    println!("Synced registry to {}", path.display());
+                    if let Some(backup) = backup {
+                        println!("Previous local registry backed up to {}", backup.display());
+                    }
                 }
             }
         },

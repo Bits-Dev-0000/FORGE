@@ -1,14 +1,14 @@
 # Package Manager
 
-`forge add`, `remove`, `install`, `update`, `search`, `info`, and `tree` are implemented in `forge-package`. Packages come from a local registry directory under `~/.forge/registry`, seeded on first use or synced from a git-hosted registry with `forge registry sync <url>` (see [REGISTRY.md](REGISTRY.md)). There is no built-in HTTP client; syncing uses system `git`.
+`forge add`, `remove`, `install`, `update`, `search`, `info`, and `tree` are implemented in `forge-package`. Packages come from the hosted registry at `https://forge-registry.vercel.app` over HTTP (using system `curl`). Set `FORGE_REGISTRY` or run `forge registry sync <url>` to use a different registry; git-hosted registry directories are still supported (see [REGISTRY.md](REGISTRY.md)).
 
 ## Workflow
 
 1. **Read the manifest** — collect dependency requirements from `[dependencies]` in `Forge.toml`.
 2. **Resolve** — backtracking search picks the highest version satisfying every requirement (direct and transitive), with one version per package name. Conflicts are reported with the requirement and who asked for it.
 3. **Check the lockfile** — `forge install` reuses `forge.lock` when every locked package still exists with the same checksum, satisfies the manifest, and satisfies its own dependency constraints. Otherwise it resolves again.
-4. **Fetch** — read the package payload (`<name>-<version>.emb`) from the registry.
-5. **Verify** — hash the payload and compare with the index checksum; mismatches abort.
+4. **Fetch** — download the package archive (`GET /api/v1/packages/<name>/<version>/download`) or read the legacy local payload file.
+5. **Verify** — hash the downloaded bytes and compare with the registry checksum; mismatches abort.
 6. **Store** — write verified bytes to the content-addressed cache (`<forge_home>/pkg/cache/<hex>`), skipping writes for files already cached.
 7. **Write the lockfile** — record name, version, source, and checksum in `forge.lock`.
 
@@ -33,7 +33,7 @@ All dependencies are registry requirements:
 serde = "^1.0"
 ```
 
-`source` in `forge.lock` is `registry`, meaning the local registry directory (seeded or synced with `forge registry sync <url>`). Per-package git and path sources are not supported.
+`source` in `forge.lock` is `registry`, meaning the configured registry (hosted HTTP registry by default, or a local/git registry directory). Per-package git and path sources are not supported.
 
 ## Version requirements
 
@@ -51,10 +51,10 @@ A requirement is a comma-separated list of constraints, all of which must match:
 
 ## Cache
 
-Packages are cached under `<forge_home>/pkg/cache/` keyed by the SHA-256 hex digest (without the `sha256:` prefix). `forge cache clean` removes the cache; it is always safe because packages can be read from the registry again.
+Downloaded package archives are cached under `<forge_home>/pkg/cache/` keyed by the SHA-256 hex digest (without the `sha256:` prefix). `forge cache clean` removes the cache; it is always safe because packages can be downloaded from the registry again.
 
 ## Limitations
 
-- Resolution is a simple backtracking search over the seeded catalog, not PubGrub; error messages list the conflicting requirements but do not produce a full derivation graph.
+- Resolution is a simple backtracking search, not PubGrub; error messages list the conflicting requirements but do not produce a full derivation graph.
 - Only one version per package name is selected.
-- Payloads are plain text files; there is no archive format or unpacking.
+- Package archives (`.tar.gz`) are downloaded, verified, and cached, but Forge does not unpack or compile them yet. The build does not use dependencies.

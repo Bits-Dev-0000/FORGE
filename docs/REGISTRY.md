@@ -1,18 +1,75 @@
 # Package Registry
 
-> Status: **Local directory registry with git sync implemented.** There is no built-in HTTP client; `forge registry sync <url>` uses system `git`.
+Forge pulls packages from the hosted Forge Registry over HTTP by default:
 
-Forge reads package metadata and payloads from a registry directory under the Forge home:
+```text
+https://forge-registry.vercel.app
+```
+
+The registry URL is chosen in this order:
+
+1. `FORGE_REGISTRY` environment variable.
+2. `<forge_home>/registry-url` (written by `forge registry sync <url>`).
+3. The default above.
+
+## Commands
+
+```console
+$ forge search http
+$ forge info http
+$ forge add http
+$ forge install
+$ forge update
+```
+
+| Command | HTTP request |
+|---|---|
+| `forge search <q>` | `GET /api/v1/packages?q=<q>&limit=50` |
+| `forge info <name>` | `GET /api/v1/packages/<name>` |
+| `forge add <name>` / `install` / `update` | `GET /api/v1/packages/<name>` to resolve, then `GET /api/v1/packages/<name>/<version>/download` for each package |
+| `forge tree` | Index requests for the resolved packages |
+
+The HTTP client uses system `curl`, the same way the git registry uses system `git`.
+
+## Hosted API
+
+- `GET /api/v1/packages?q=&page=&limit=` lists packages. `limit` is 1–50.
+- `GET /api/v1/packages/<name>` returns `{ "package": { "name", "description", "versions": [...] } }`. Each version has `version`, `checksum`, `dependencies`, and `yanked`.
+- `GET /api/v1/packages/<name>/<version>/download` returns the `.tar.gz` archive bytes and an `X-Checksum-Sha256` header.
+
+Yanked versions are ignored during resolution.
+
+## Integrity
+
+The `checksum` from the registry is `sha256:<hex>` of the downloaded archive bytes. Forge hashes the bytes before storing them and aborts on a mismatch. Verified bytes are stored in the content-addressed cache at `<forge_home>/pkg/cache/<hex>`.
+
+## Changing the registry
+
+Set another hosted registry:
+
+```console
+$ forge registry sync https://my-registry.example.com
+```
+
+For the current session only: `FORGE_REGISTRY=https://... forge search http`.
+
+## Local git registry (legacy)
+
+You can still point Forge at a git-hosted registry whose root contains `index/` and `packages/`:
+
+```console
+$ forge registry sync https://github.com/<you>/<repo>.git
+```
+
+Forge clones (`git clone --depth 1`) or fast-forward pulls into `<forge_home>/registry` and sets the registry to the local directory. An existing non-git local registry is kept as `<forge_home>/registry.backup-<pid>`.
+
+The legacy directory layout:
 
 ```text
 <forge_home>/registry/
 ├── index/<name>.toml
 └── packages/<name>-<version>.emb
 ```
-
-The directory is seeded automatically the first time a registry operation runs and `registry/index/` does not exist.
-
-## Index format
 
 ```toml
 name = "http"
@@ -24,51 +81,8 @@ checksum = "sha256:<hex>"
 dependencies = { serde = "^1.0" }
 ```
 
-`dependencies` may be omitted for packages with no dependencies. `forge search` lists all valid index files and filters by name/description; `forge info` prints one index.
+When no registry is configured, Forge uses the hosted registry, not the seeded catalog. The seeded catalog is only used by tests (`Registry::open_at`).
 
-## Payloads
+## Publishing
 
-Each version has a payload file `packages/<name>-<version>.emb`. The checksum in the index is `sha256:<hex>` of the raw file bytes and is verified before the bytes are stored in the cache. Payloads are placeholder comment text; Forge does not compile or link them.
-
-## Seeded catalog
-
-On first use Forge writes these packages:
-
-| Package | Versions | Dependencies |
-|---|---|---|
-| `serde` | `1.0.0`, `1.0.219` | — |
-| `http` | `0.2.0`, `0.3.0` | `0.3.0` depends on `serde ^1.0` |
-| `json` | `1.0.0` | `serde ^1.0` |
-| `math` | `0.1.0`, `0.2.0` | — |
-| `text` | `1.0.0` | — |
-
-## Syncing from an online (git-hosted) registry
-
-Host the registry as a git repository (for example on GitHub) whose root contains `index/` and `packages/`:
-
-```text
-my-ember-registry/
-├── index/<name>.toml
-└── packages/<name>-<version>.emb
-```
-
-Then point Forge at it:
-
-```console
-$ forge registry sync https://github.com/<you>/<repo>.git
-$ forge search http
-$ forge add serde
-```
-
-Behavior:
-
-- If `<forge_home>/registry/.git` exists, Forge sets `origin` to the URL and runs `git pull --ff-only`.
-- Otherwise Forge clones shallow (`git clone --depth 1`) into a temporary directory, checks that `index/` and `packages/` exist, and moves it into place.
-- If a non-git local registry already exists, it is kept as `<forge_home>/registry.backup-<pid>` and the backup path is printed. Nothing is deleted.
-- `forge search`, `add`, `install`, `update`, `info`, and `tree` all read the synced registry directory.
-
-Publishing to a shared registry means committing updated `index/*.toml` and `packages/*.emb` files (with matching `sha256:` checksums) and pushing. Publishing commands, authentication, and deduplication are not implemented.
-
-## Integrity
-
-Payload reads are hashed with SHA-256 and compared with the expected checksum from the index or `forge.lock`; mismatches abort installation. Verified bytes are stored in the content-addressed cache at `<forge_home>/pkg/cache/<hex>`.
+Publishing is done through the registry API with an API token from the registry dashboard. See the registry README for the `curl` command. The Forge CLI has no `publish` command yet.

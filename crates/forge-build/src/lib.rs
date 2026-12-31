@@ -4,13 +4,16 @@ pub mod lexer;
 pub mod parser;
 
 use forge_config::Manifest;
-use forge_core::{Error, Result};
+use forge_core::{sha256_hex, Error, Result};
 use parser::{Item, Module};
 use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::UNIX_EPOCH;
+
+const CACHEDIR_TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by Forge.\n";
 
 /// Recursively collect `.emb` files, skipping `target`, `.git`, and `.forge`.
 pub fn emb_files(root: &Path) -> Result<Vec<PathBuf>> {
@@ -125,15 +128,74 @@ pub fn check(dir: &Path, manifest: &Manifest) -> Result<()> {
     run_emberc(&[std::ffi::OsStr::new("check"), entry.as_os_str()])
 }
 
+/// Fingerprint of all build inputs: sources, entry, optimization, package
+/// metadata, and the `emberc` binary (path, size, mtime).
+fn build_fingerprint(dir: &Path, manifest: &Manifest, emberc: &Path) -> Result<(String, Vec<String>)> {
+    let files = emb_files(dir)?;
+    let mut names = Vec::with_capacity(files.len());
+    let mut data = Vec::new();
+    data.extend_from_slice(manifest.package.name.as_bytes());
+    data.push(0);
+    data.extend_from_slice(manifest.package.version.as_bytes());
+    data.push(0);
+    data.extend_from_slice(manifest.build.entry.as_bytes());
+    data.push(0);
+    data.extend_from_slice(manifest.build.optimization.as_bytes());
+    data.push(0);
+    data.extend_from_slice(emberc.to_string_lossy().as_bytes());
+    data.push(0);
+    if let Ok(m) = fs::metadata(emberc) {
+        data.extend_from_slice(&m.len().to_le_bytes());
+        if let Some(t) = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()) {
+            data.extend_from_slice(&t.as_nanos().to_le_bytes());
+        }
+    }
+    for path in &files {
+        let name = rel(dir, path);
+        data.extend_from_slice(name.as_bytes());
+        data.push(0);
+        let bytes = fs::read(path)?;
+        data.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        data.extend_from_slice(&bytes);
+        names.push(name);
+    }
+    Ok((sha256_hex(&data), names))
+}
+
 /// Compile the entry file with `emberc` to `target/<optimization>/<name><EXE_SUFFIX>`.
-pub fn build(dir: &Path, manifest: &Manifest) -> Result<PathBuf> {
+///
+/// The build is incremental: `target/.fingerprint/` stores the hash of every
+/// input, and when it still matches and the outputs exist, `emberc` is not run.
+/// Returns `(artifact_path, was_fresh)`.
+pub fn build_cached(dir: &Path, manifest: &Manifest) -> Result<(PathBuf, bool)> {
     let entry = dir.join(&manifest.build.entry);
     if !entry.is_file() {
         return Err(Error(format!("entry file `{}` not found", manifest.build.entry)));
     }
-    let out_dir = dir.join("target").join(&manifest.build.optimization);
+    let emberc = find_emberc()?;
+    let target = dir.join("target");
+    let out_dir = target.join(&manifest.build.optimization);
+    let deps_dir = target.join("deps");
+    let fp_dir = target.join(".fingerprint");
     fs::create_dir_all(&out_dir)?;
-    let exe = out_dir.join(exe_name(&manifest.package.name));
+    fs::create_dir_all(&deps_dir)?;
+    fs::create_dir_all(&fp_dir)?;
+    let tag = target.join("CACHEDIR.TAG");
+    if !tag.exists() {
+        fs::write(&tag, CACHEDIR_TAG)?;
+    }
+
+    let name = &manifest.package.name;
+    let (fp, sources) = build_fingerprint(dir, manifest, &emberc)?;
+    let short = &fp[..16];
+    let exe = out_dir.join(exe_name(name));
+    let dep = deps_dir.join(format!("{name}-{short}{}", env::consts::EXE_SUFFIX));
+    let fp_file = fp_dir.join(format!("{name}-{short}.json"));
+
+    if fp_file.is_file() && exe.is_file() && dep.is_file() {
+        return Ok((exe, true));
+    }
+
     let entry = entry.into_os_string();
     let exe_arg = exe.as_os_str().to_os_string();
     run_emberc(&[
@@ -142,7 +204,44 @@ pub fn build(dir: &Path, manifest: &Manifest) -> Result<PathBuf> {
         std::ffi::OsStr::new("-o"),
         exe_arg.as_os_str(),
     ])?;
-    Ok(exe)
+
+    fs::copy(&exe, &dep)?;
+
+    // Remove stale entries for this package from earlier builds.
+    for dir in [&deps_dir, &fp_dir] {
+        remove_stale(dir, &format!("{name}-"), &[&dep, &fp_file]);
+    }
+
+    let exe_size = fs::metadata(&exe).map(|m| m.len()).unwrap_or(0);
+    let srcs: Vec<String> = sources.iter().map(|s| format!("\"{s}\"")).collect();
+    let json = format!(
+        "{{\n  \"package\": \"{name}\",\n  \"version\": \"{}\",\n  \"entry\": \"{}\",\n  \"optimization\": \"{}\",\n  \"hash\": \"{fp}\",\n  \"emberc\": \"{}\",\n  \"artifact_size\": {exe_size},\n  \"sources\": [{}]\n}}\n",
+        manifest.package.version,
+        manifest.build.entry.replace('\\', "/"),
+        manifest.build.optimization,
+        emberc.to_string_lossy().replace('\\', "/"),
+        srcs.join(", "),
+    );
+    fs::write(&fp_file, json)?;
+    Ok((exe, false))
+}
+
+/// Delete files in `dir` whose name starts with `prefix`, except `keep`.
+fn remove_stale(dir: &Path, prefix: &str, keep: &[&Path]) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(prefix) && !keep.contains(&path.as_path()) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// Compile the entry file with `emberc` to `target/<optimization>/<name><EXE_SUFFIX>`.
+pub fn build(dir: &Path, manifest: &Manifest) -> Result<PathBuf> {
+    build_cached(dir, manifest).map(|(exe, _)| exe)
 }
 
 /// Build with `emberc`, then execute the produced binary in the project directory.
