@@ -186,21 +186,30 @@ pub fn test(dir: &Path, manifest: &Manifest) -> Result<(usize, usize)> {
     Ok((passed, failed))
 }
 
-/// Rewrite all `.emb` files in canonical format. Returns `(files, changed)`.
-pub fn format_project(dir: &Path) -> Result<(usize, usize)> {
+/// Rewrite all `.emb` files in canonical format. Returns `(files, changed, skipped)`.
+/// Files that use syntax outside the built-in subset are left unchanged and
+/// reported as skipped instead of failing the whole command.
+pub fn format_project(dir: &Path) -> Result<(usize, usize, usize)> {
     let files = emb_files(dir)?;
     let mut changed = 0;
+    let mut skipped = 0;
     for path in &files {
         let src = fs::read_to_string(path)?;
-        let module = parser::parse(&src)
-            .map_err(|e| Error(format!("{}: {e}", path.display())))?;
+        let module = match parser::parse(&src) {
+            Ok(module) => module,
+            Err(e) => {
+                eprintln!("warning: {}: skipped, {e}", path.display());
+                skipped += 1;
+                continue;
+            }
+        };
         let formatted = fmt::format_module(&module);
         if formatted != src {
             fs::write(path, formatted)?;
             changed += 1;
         }
     }
-    Ok((files.len(), changed))
+    Ok((files.len(), changed, skipped))
 }
 
 /// Generate markdown API docs from `///` comments into `target/doc/index.md`.

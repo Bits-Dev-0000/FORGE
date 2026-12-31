@@ -126,8 +126,17 @@ fn run() -> Result<()> {
             }
         }
         Command::Fmt => {
-            let (files, changed) = forge_build::format_project(&cwd)?;
-            println!("Formatted {files} file(s), {changed} changed");
+            let (files, changed, skipped) = forge_build::format_project(&cwd)?;
+            if skipped > 0 {
+                println!(
+                    "Formatted {} file(s), {} changed, {} skipped (left unchanged: syntax outside the built-in formatter subset)",
+                    files - skipped,
+                    changed,
+                    skipped
+                );
+            } else {
+                println!("Formatted {files} file(s), {changed} changed");
+            }
         }
         Command::Doc => {
             let manifest = Manifest::load(&cwd)?;

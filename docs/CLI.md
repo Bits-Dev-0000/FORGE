@@ -26,7 +26,7 @@ Package names must start with a lowercase ASCII letter and contain only lowercas
 | `forge build` | Compiles the `build.entry` file with the real Ember compiler (`emberc build <entry> -o <exe>`) and writes `target/<optimization>/<name>` (`.exe` on Windows). |
 | `forge run` | Builds with `emberc`, then runs the produced executable with the project directory as its working directory. Exits non-zero if the program exits non-zero. |
 | `forge test` | Runs every `fn test_*()` in `tests/**/*.emb` using Forge's built-in subset evaluator; prints per-test results and a summary. Exits non-zero if any test fails or prints `no tests found` when there are none. |
-| `forge fmt` | Parses and rewrites every `.emb` file in the project (skipping `target/`, `.git/`, and dot-directories) in canonical subset format. |
+| `forge fmt` | Parses and rewrites every `.emb` file in the project (skipping `target/`, `.git/`, and dot-directories) in canonical subset format. Files with syntax outside the built-in subset (`struct`, `enum`, `match`, generics, arrays, imports, type annotations) are left unchanged with a warning, and the command still succeeds. |
 | `forge doc` | Generates `target/doc/index.md` from `///` doc comments attached to functions in the project sources. |
 
 ### Ember compiler discovery
