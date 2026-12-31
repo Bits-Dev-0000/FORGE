@@ -922,6 +922,7 @@ mod tests {
         assert_eq!(found[0].latest().unwrap().version, "1.0.0");
         let bytes = reg.payload("demo", "1.0.0").unwrap();
         assert_eq!(format!("sha256:{}", sha256_hex(&bytes)), checksum);
+        server.join().unwrap();
     }
 
     #[test]
