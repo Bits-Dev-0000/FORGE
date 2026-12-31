@@ -25,9 +25,9 @@ Package names must start with a lowercase ASCII letter and contain only lowercas
 | `forge clean` | Removes `target/` in the current directory if present. |
 | `forge build` | Compiles the `build.entry` file with the real Ember compiler (`emberc build <entry> -o <exe>`) and writes `target/<optimization>/<name>` (`.exe` on Windows). Prints `Built` when compiled and `Fresh` when cached. |
 | `forge run` | Builds with `emberc`, then runs the produced executable with the project directory as its working directory. Exits non-zero if the program exits non-zero. |
-| `forge test` | Runs every `fn test_*()` in `tests/**/*.emb` using Forge's built-in subset evaluator; prints per-test results and a summary. Exits non-zero if any test fails or prints `no tests found` when there are none. |
-| `forge fmt` | Parses and rewrites every `.emb` file in the project (skipping `target/`, `.git/`, and dot-directories) in canonical subset format. Files with syntax outside the built-in subset (`struct`, `enum`, `match`, generics, arrays, imports, type annotations) are left unchanged with a warning, and the command still succeeds. |
-| `forge doc` | Generates `target/doc/index.md` from `///` doc comments attached to functions in the project sources. |
+| `forge test` | Runs every zero-argument `fn test_*()` in `tests/**/*.emb` with `emberc test` (the real Ember parser, type checker, and code generator). Each test file is compiled to a native test harness and run. Test files need no `main`, can use the full language (imports, structs, `for`, `assert(cond[, message])`), and print or fail with panics. Prints `test <file>::<name> ... ok` / `... FAILED: <message>` and a summary. Exits non-zero if any test fails or prints `no tests found` when there are none. |
+| `forge fmt` | Parses and rewrites every `.emb` file in the project (skipping `target/`, `.git/`, and dot-directories) with `emberc fmt --write` (the real Ember lexer, parser, and formatter). Supports full Ember syntax and keeps comments. Files that do not parse are left unchanged with a warning, and the command still succeeds. |
+| `forge doc` | Generates `target/doc/index.md` from `///` doc comments on top-level functions, using `emberc doc` (the real Ember parser). Signatures include parameter and return types. |
 
 ### Build cache and `target/` layout
 
@@ -50,7 +50,7 @@ target/
 
 ### Ember compiler discovery
 
-`forge check`, `forge build`, and `forge run` invoke `emberc`, found in this order:
+`forge check`, `forge build`, `forge run`, `forge fmt`, `forge test`, and `forge doc` invoke `emberc`, found in this order:
 
 1. The `EMBERC` environment variable (path to `emberc`/`emberc.exe`).
 2. `emberc` on `PATH`.
@@ -59,16 +59,14 @@ target/
 
 `emberc` inherits Forge's stdout/stderr, so compiler diagnostics appear directly; a missing compiler or non-zero compiler exit is reported as a Forge error.
 
-### Built-in subset
+### Real compiler for every command
 
-`forge test`, `forge fmt`, and `forge doc` use a small self-contained Ember subset implementation in `forge-build`:
+`forge-build` no longer contains its own Ember lexer, parser, or evaluator. Every command that reads Ember source uses the real compiler:
 
-- Top-level `fn name(params) { ... }` and statements; `///` doc comments and `//` comments.
-- `let x = expr;`, `x = expr;`, `if`/`else`, `while`, `return`.
-- Strings, numbers, booleans; arithmetic, comparison, and logical operators; string concatenation with `+`.
-- Builtins: `print`, `assert(cond[, message])`, `len(string)`, `str(value)`.
-- Functions are called by name; arguments and return values are dynamically typed.
-- Execution is capped at 2,000,000 steps to stop runaway loops.
+- `forge check`, `forge build`, and `forge run` call `emberc check`, `emberc build`, and the built binary. They need `emberc` and `rustc`.
+- `forge fmt` calls `emberc fmt --write` for all files in one call. It needs `emberc` but no `rustc`.
+- `forge test` calls `emberc test <files...>` from the project directory. `emberc` parses, type-checks, and ownership-checks each test file with the real compiler, compiles a small harness (`rustc`) whose `main` runs each zero-argument `test_*` function with a panic catcher, and prints one `test <file>::<name> ... ok` or `... FAILED: <message>` line per test. `assert(cond)` or `assert(cond, message)` panics on failure.
+- `forge doc` calls `emberc doc <files...>` from the project directory. `emberc` parses each module with the real parser and prints a markdown section per file; `forge` adds the project header and writes `target/doc/index.md`.
 
 ## Package management
 

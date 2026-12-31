@@ -326,13 +326,13 @@ The language specification, compiler, type checker, ownership system, code gener
 **Forge repository:**
 The CLI, project management, compiler integration, package manager, dependency resolution, registry, and build orchestration.
 
-`forge check`, `forge build`, and `forge run` invoke the real Ember compiler (`emberc`). Forge finds it from `EMBERC`, then `PATH`, then next to `forge`, then `EMBER/target/{release,debug}` in ancestor directories. Compiler diagnostics are passed through unchanged.
+`forge check`, `forge build`, `forge run`, `forge fmt`, `forge test`, and `forge doc` invoke the real Ember compiler (`emberc`). Forge finds it from `EMBERC`, then `PATH`, then next to `forge`, then `EMBER/target/{release,debug}` in ancestor directories. Compiler diagnostics are passed through unchanged.
 
 Repository: [Ember](https://github.com/Bits-Dev-0000/EMBER)
 
 ## Project Status
 
-All CLI commands are implemented. `forge check`, `build`, and `run` use the real `emberc` compiler; `forge test`, `fmt`, and `doc` use a small built-in Ember subset. Packages come from a local registry directory (seeded on first use) that can be synced from any git-hosted registry repository with `forge registry sync <url>`. There is no built-in HTTP client. See [`docs/`](docs/) for exact behavior and limitations.
+All CLI commands are implemented. `forge check`, `build`, `run`, `fmt`, `test`, and `doc` all use the real `emberc` compiler; the old built-in Ember subset parser and evaluator are removed. Packages come from a local registry directory (seeded on first use) that can be synced from any git-hosted registry repository with `forge registry sync <url>`. There is no built-in HTTP client. See [`docs/`](docs/) for exact behavior and limitations.
 
 ## Contributing
 

@@ -1,11 +1,5 @@
-pub mod eval;
-pub mod fmt;
-pub mod lexer;
-pub mod parser;
-
 use forge_config::Manifest;
 use forge_core::{sha256_hex, Error, Result};
-use parser::{Item, Module};
 use std::env;
 use std::ffi::OsString;
 use std::fs;
@@ -42,17 +36,6 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
         }
     }
     Ok(())
-}
-
-pub fn parse_file(path: &Path) -> Result<Module> {
-    let src = fs::read_to_string(path)
-        .map_err(|e| Error(format!("cannot read {}: {e}", path.display())))?;
-    parser::parse(&src).map_err(|e| Error(format!("{}: {e}", path.display())))
-}
-
-/// Parse the source; succeeds if it is syntactically valid.
-pub fn check_source(src: &str) -> Result<()> {
-    parser::parse(src).map(|_| ())
 }
 
 fn rel(dir: &Path, path: &Path) -> String {
@@ -255,63 +238,96 @@ pub fn run(dir: &Path, manifest: &Manifest) -> Result<()> {
     Ok(())
 }
 
-/// Run every `fn test_*` in `tests/**/*.emb`. Returns (passed, failed).
+/// Run every zero-argument `test_*` function in `tests/**/*.emb` with
+/// `emberc test` (the real Ember parser, type checker and code generator).
+/// Returns (passed, failed).
 pub fn test(dir: &Path, manifest: &Manifest) -> Result<(usize, usize)> {
     let _ = manifest;
     let tests_dir = dir.join("tests");
     if !tests_dir.is_dir() {
         return Ok((0, 0));
     }
-    let mut passed = 0;
-    let mut failed = 0;
-    for path in emb_files(&tests_dir)? {
-        let module = parse_file(&path)?;
-        let file = rel(dir, &path);
-        for name in eval::test_functions(&module) {
-            match eval::run_function(&module, &name) {
-                Ok(()) => {
-                    println!("test {file}::{name} ... ok");
-                    passed += 1;
-                }
-                Err(e) => {
-                    println!("test {file}::{name} ... FAILED: {e}");
-                    failed += 1;
-                }
-            }
+    let files = emb_files(&tests_dir)?;
+    if files.is_empty() {
+        return Ok((0, 0));
+    }
+    let emberc = find_emberc()?;
+    let rels: Vec<String> = files.iter().map(|p| rel(dir, p)).collect();
+    let output = Command::new(&emberc)
+        .current_dir(dir)
+        .arg("test")
+        .args(&rels)
+        .output()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    for line in stdout.lines() {
+        if line.starts_with("test ") && line.ends_with(" ... ok") {
+            passed += 1;
+        } else if line.starts_with("test ") && line.contains(" ... FAILED") {
+            failed += 1;
         }
     }
+    print!("{stdout}");
+    eprint!("{stderr}");
+    if !output.status.success() && passed + failed == 0 {
+        let code = output
+            .status
+            .code()
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| "signal".into());
+        return Err(Error(format!("emberc test failed (exit {code})")));
+    }
     println!();
-    println!("test result: {}. {passed} passed; {failed} failed", if failed == 0 { "ok" } else { "FAILED" });
+    println!(
+        "test result: {}. {passed} passed; {failed} failed",
+        if failed == 0 { "ok" } else { "FAILED" }
+    );
     Ok((passed, failed))
 }
 
-/// Rewrite all `.emb` files in canonical format. Returns `(files, changed, skipped)`.
-/// Files that use syntax outside the built-in subset are left unchanged and
-/// reported as skipped instead of failing the whole command.
+/// Rewrite all `.emb` files in canonical format with `emberc fmt` (the real
+/// Ember parser and formatter). Returns `(files, changed, skipped)`.
+/// Files that do not parse are left unchanged and reported as skipped.
 pub fn format_project(dir: &Path) -> Result<(usize, usize, usize)> {
     let files = emb_files(dir)?;
-    let mut changed = 0;
-    let mut skipped = 0;
+    if files.is_empty() {
+        return Ok((0, 0, 0));
+    }
+    let before: Vec<String> = files
+        .iter()
+        .map(|p| fs::read_to_string(p))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    let emberc = find_emberc()?;
+    let mut cmd = Command::new(&emberc);
+    cmd.arg("fmt").arg("--write");
     for path in &files {
-        let src = fs::read_to_string(path)?;
-        let module = match parser::parse(&src) {
-            Ok(module) => module,
-            Err(e) => {
-                eprintln!("warning: {}: skipped, {e}", path.display());
-                skipped += 1;
-                continue;
-            }
-        };
-        let formatted = fmt::format_module(&module);
-        if formatted != src {
-            fs::write(path, formatted)?;
+        cmd.arg(path);
+    }
+    let output = cmd.output()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    eprint!("{stderr}");
+    if !output.status.success() {
+        let code = output
+            .status
+            .code()
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| "signal".into());
+        return Err(Error(format!("emberc fmt failed (exit {code})")));
+    }
+    let skipped = stderr.lines().filter(|l| l.starts_with("warning: ")).count();
+    let mut changed = 0;
+    for (path, old) in files.iter().zip(before.iter()) {
+        if fs::read_to_string(path)? != *old {
             changed += 1;
         }
     }
     Ok((files.len(), changed, skipped))
 }
 
-/// Generate markdown API docs from `///` comments into `target/doc/index.md`.
+/// Generate markdown API docs from `///` comments into `target/doc/index.md`,
+/// using `emberc doc` (the real Ember parser).
 pub fn doc(dir: &Path, manifest: &Manifest) -> Result<PathBuf> {
     let mut out = String::new();
     out.push_str(&format!("# {}\n\n", manifest.package.name));
@@ -335,32 +351,27 @@ pub fn doc(dir: &Path, manifest: &Manifest) -> Result<PathBuf> {
         emb_files(&dir.join("src"))?
     };
 
-    for path in modules {
-        let module = parse_file(&path)?;
-        let fns: Vec<_> = module
-            .items
-            .iter()
-            .filter_map(|i| match i {
-                Item::Fn(f) => Some(f),
-                _ => None,
-            })
-            .collect();
-        out.push_str(&format!("## `{}`\n\n", rel(dir, &path)));
-        if fns.is_empty() {
-            out.push_str("_No functions._\n\n");
-            continue;
+    if !modules.is_empty() {
+        let emberc = find_emberc()?;
+        let rels: Vec<String> = modules.iter().map(|p| rel(dir, p)).collect();
+        let output = Command::new(&emberc)
+            .current_dir(dir)
+            .arg("doc")
+            .args(&rels)
+            .output()?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let code = output
+                .status
+                .code()
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "signal".into());
+            return Err(Error(format!(
+                "emberc doc failed (exit {code})\n{}",
+                stderr.trim_end()
+            )));
         }
-        for f in fns {
-            out.push_str(&format!("### `fn {}({})`\n\n", f.name, f.params.join(", ")));
-            if f.doc.is_empty() {
-                out.push_str("_No documentation._\n\n");
-            } else {
-                for line in &f.doc {
-                    out.push_str(&format!("{line}\n"));
-                }
-                out.push('\n');
-            }
-        }
+        out.push_str(&String::from_utf8_lossy(&output.stdout));
     }
 
     let doc_dir = dir.join("target").join("doc");
@@ -374,18 +385,58 @@ pub fn doc(dir: &Path, manifest: &Manifest) -> Result<PathBuf> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn runs_and_formats_a_program() {
-        let src = "fn add(a, b) {\n    return a + b;\n}\n\nfn main() {\n    let x = add(1, 2);\n    assert(x == 3);\n    print(\"hi\");\n}\n";
-        let m = parser::parse(src).unwrap();
-        eval::run_main(&m).unwrap();
-        assert_eq!(fmt::format_module(&m), src);
+    fn temp_dir(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "forge-build-test-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir
     }
 
     #[test]
-    fn reports_parse_and_runtime_errors() {
-        assert!(parser::parse("fn main( {").is_err());
-        let m = parser::parse("fn main() { let x = 1; if x { } }").unwrap();
-        assert!(eval::run_main(&m).is_err());
+    fn tests_run_through_emberc() {
+        let dir = temp_dir("tests");
+        fs::create_dir_all(dir.join("tests")).expect("create tests dir");
+        fs::write(
+            dir.join("Forge.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2026\"\ndescription = \"test\"\n\n[build]\nentry = \"src/main.emb\"\ntarget = \"native\"\noptimization = \"development\"\n",
+        )
+        .expect("write manifest");
+        fs::write(
+            dir.join("tests").join("basic.emb"),
+            "fn test_ok() {\n    assert(1 + 1 == 2)\n}\n\nfn test_bad() {\n    assert(1 == 2, \"nope\")\n}\n",
+        )
+        .expect("write test file");
+        let manifest = Manifest::load(&dir).expect("load manifest");
+        let (passed, failed) = test(&dir, &manifest).expect("run tests");
+        assert_eq!((passed, failed), (1, 1));
+        fs::remove_dir_all(&dir).expect("remove temp dir");
+    }
+
+    #[test]
+    fn docs_and_tests_share_the_real_parser() {
+        let dir = temp_dir("doc");
+        fs::create_dir_all(dir.join("src")).expect("create src");
+        fs::write(
+            dir.join("Forge.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2026\"\ndescription = \"test\"\n\n[build]\nentry = \"src/main.emb\"\ntarget = \"native\"\noptimization = \"development\"\n",
+        )
+        .expect("write manifest");
+        fs::write(
+            dir.join("src").join("main.emb"),
+            "/// Greets a reader.\nfn hello(name: String) -> String {\n    return \"hi \" + name\n}\n\nfn main() {\n    for i in 0..2 {\n        print(i)\n    }\n}\n",
+        )
+        .expect("write main");
+        let manifest = Manifest::load(&dir).expect("load manifest");
+        let path = doc(&dir, &manifest).expect("generate docs");
+        let text = fs::read_to_string(path).expect("read docs");
+        assert!(text.contains("### `fn hello(name: String) -> String`"));
+        assert!(text.contains("Greets a reader."));
+        fs::remove_dir_all(&dir).expect("remove temp dir");
     }
 }

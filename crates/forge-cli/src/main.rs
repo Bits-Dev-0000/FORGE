@@ -130,7 +130,7 @@ fn run() -> Result<()> {
             let (files, changed, skipped) = forge_build::format_project(&cwd)?;
             if skipped > 0 {
                 println!(
-                    "Formatted {} file(s), {} changed, {} skipped (left unchanged: syntax outside the built-in formatter subset)",
+                    "Formatted {} file(s), {} changed, {} skipped (left unchanged: files that do not parse)",
                     files - skipped,
                     changed,
                     skipped
