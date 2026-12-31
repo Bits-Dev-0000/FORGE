@@ -9,7 +9,7 @@ forge/
 ├── crates/
 │   ├── forge-cli/       # `forge` binary, argument parsing, command dispatch
 │   ├── forge-core/      # shared Error/Result, forge_home(), sha256_hex()
-│   ├── forge-config/    # forge.toml and forge.lock parsing, validation, saving
+│   ├── forge-config/    # Forge.toml and forge.lock parsing, validation, saving
 │   ├── forge-project/   # project creation and initialization
 │   ├── forge-cache/     # content-addressed package cache
 │   ├── forge-build/     # Ember lexer, parser, evaluator, formatter, docs, test runner
@@ -21,7 +21,7 @@ forge/
 |---|---|---|
 | `forge-core` | `Error`, `Result<T>`, global directory resolution (`FORGE_HOME` or `~/.forge`), `sha256_hex`. | `sha2` |
 | `forge-config` | `Manifest`, `Package`, `Build`, `Lockfile`, `LockedPackage`; TOML load/validate/save. | `forge-core`, `serde`, `toml` |
-| `forge-project` | `create(parent, name)` and `init(dir, name)`; renders `forge.toml` and the starter `src/main.emb`. | `forge-core`, `forge-config` |
+| `forge-project` | `create(parent, name)` and `init(dir, name)`; renders `Forge.toml` and the starter `src/main.emb`. | `forge-core`, `forge-config` |
 | `forge-cache` | Cache directory (`<forge_home>/pkg/cache`), `store()`, and `clean()`. | `forge-core` |
 | `forge-build` | Real compiler driver: `find_emberc`, `check`, `build`, `run` (invoke `emberc`). Built-in Ember subset: lexer, parser, tree-walk interpreter, formatter, doc generator for `test`/`fmt`/`doc`. | `forge-core`, `forge-config` |
 | `forge-package` | Local registry directory, `sync_registry` (git clone/pull), version requirements, backtracking resolver, install/update/add/remove/search/info/tree. | `forge-core`, `forge-config`, `forge-cache`, `serde`, `toml` |
@@ -36,8 +36,8 @@ user
   │
   ▼
 forge-cli
-  ├── forge-project ──► writes forge.toml, src/main.emb (greeting program)
-  ├── forge-config  ──► reads/validates/saves forge.toml and forge.lock
+  ├── forge-project ──► writes Forge.toml, src/main.emb (greeting program)
+  ├── forge-config  ──► reads/validates/saves Forge.toml and forge.lock
   ├── forge-build   ──► emberc (check/build/run) + subset eval/fmt/doc; writes target/
   ├── forge-package ──► registry + resolver ──► forge-cache (<forge_home>/pkg/cache)
   └── forge-cache   ──► cache path / clean

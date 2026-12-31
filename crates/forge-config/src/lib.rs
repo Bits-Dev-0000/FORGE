@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-pub const MANIFEST_FILE: &str = "forge.toml";
+pub const MANIFEST_FILE: &str = "Forge.toml";
 pub const LOCKFILE: &str = "forge.lock";
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -65,7 +65,7 @@ impl Manifest {
         Ok(())
     }
 
-    /// Write the manifest back to `<dir>/forge.toml`.
+    /// Write the manifest back to `<dir>/Forge.toml`.
     pub fn save(&self, dir: &Path) -> Result<()> {
         let text = toml::to_string_pretty(self)
             .map_err(|e| Error(format!("cannot serialize manifest: {e}")))?;

@@ -12,8 +12,8 @@
 
 | Command | Notes |
 |---|---|
-| `forge new <name>` | Creates `<name>/forge.toml` and `<name>/src/main.emb` with a starter program that prints `Hello from <name>!`. Fails if the directory exists or the name is invalid. |
-| `forge init` | Same layout in the current directory, using the current directory name as the package name. Fails if `forge.toml` exists. |
+| `forge new <name>` | Creates `<name>/Forge.toml` and `<name>/src/main.emb` with a starter program that prints `Hello from <name>!`. Fails if the directory exists or the name is invalid. |
+| `forge init` | Same layout in the current directory, using the current directory name as the package name. Fails if `Forge.toml` exists. |
 
 Package names must start with a lowercase ASCII letter and contain only lowercase letters, digits, `-`, and `_`.
 
@@ -21,7 +21,7 @@ Package names must start with a lowercase ASCII letter and contain only lowercas
 
 | Command | Notes |
 |---|---|
-| `forge check` | Loads and validates `forge.toml`, verifies the `build.entry` file exists, and runs `emberc check` on it. |
+| `forge check` | Loads and validates `Forge.toml`, verifies the `build.entry` file exists, and runs `emberc check` on it. |
 | `forge clean` | Removes `target/` in the current directory if present. |
 | `forge build` | Compiles the `build.entry` file with the real Ember compiler (`emberc build <entry> -o <exe>`) and writes `target/<optimization>/<name>` (`.exe` on Windows). |
 | `forge run` | Builds with `emberc`, then runs the produced executable with the project directory as its working directory. Exits non-zero if the program exits non-zero. |
@@ -57,9 +57,9 @@ See [PACKAGE_MANAGER.md](PACKAGE_MANAGER.md).
 
 | Command | Purpose |
 |---|---|
-| `forge add <package>` | Add a dependency (`<name>` or `<name>@<requirement>`), update `forge.toml`, and install. Bare names use `^<latest>`. |
-| `forge remove <package>` | Remove a dependency from `forge.toml` and re-resolve. |
-| `forge install` | Install from `forge.lock` when it still satisfies `forge.toml`, otherwise resolve and write it. |
+| `forge add <package>` | Add a dependency (`<name>` or `<name>@<requirement>`), update `Forge.toml`, and install. Bare names use `^<latest>`. |
+| `forge remove <package>` | Remove a dependency from `Forge.toml` and re-resolve. |
+| `forge install` | Install from `forge.lock` when it still satisfies `Forge.toml`, otherwise resolve and write it. |
 | `forge update` | Re-resolve from scratch within manifest constraints and rewrite `forge.lock`. |
 | `forge search <query>` | Search registry names and descriptions. |
 | `forge info <package>` | Show package description, versions, checksums, and dependencies. |

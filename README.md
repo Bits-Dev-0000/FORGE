@@ -119,7 +119,7 @@ A typical Forge-managed project:
 ```text
 hello-ember/
 │
-├── forge.toml
+├── Forge.toml
 ├── forge.lock
 │
 └── src/
@@ -128,7 +128,7 @@ hello-ember/
     └── utils.emb
 ```
 
-## Project Manifest — forge.toml
+## Project Manifest — Forge.toml
 
 Example configuration:
 
@@ -301,6 +301,20 @@ forge/
 | 8 | Registry and downloads |
 | 9 | Lockfile and global cache |
 | 10 | Testing, documentation, and releases |
+
+## VS Code icon
+
+`assets/forge.svg` is the custom file icon for `Forge.toml` in the
+`vscode-icons` theme. Copy it to
+`%APPDATA%\Code\User\vsicons-custom-icons\file_type_forge.svg` and add the
+association to `vsicons.associations.files` in `settings.json`:
+
+```json
+{ "icon": "forge", "extensions": ["Forge.toml"], "format": "svg", "filename": true }
+```
+
+Run **Icons: Apply Icons Customization** from the command palette, then reload
+the window.
 
 ## Relationship with Ember
 

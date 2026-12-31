@@ -66,9 +66,9 @@ mod tests {
         fs::create_dir_all(&parent).unwrap();
 
         let dir = create(&parent, "hello-ember").unwrap();
-        assert!(dir.join("forge.toml").exists());
+        assert!(dir.join("Forge.toml").exists());
         let main = fs::read_to_string(dir.join("src").join("main.emb")).unwrap();
-        assert!(main.contains("print(\"Hello from Ember!\")"), "unexpected main.emb: {main}");
+        assert!(main.contains("print(\"Hello from hello-ember!\")"), "unexpected main.emb: {main}");
         assert!(create(&parent, "hello-ember").is_err());
 
         fs::remove_dir_all(&parent).unwrap();

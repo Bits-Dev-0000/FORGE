@@ -6,7 +6,7 @@ The lockfile records the exact result of dependency resolution so that installat
 
 ## Purpose
 
-`forge.toml` holds version *requirements* (for example `serde = "^1.0"`). `forge.lock` holds the exact versions that were resolved, along with where they came from and how to verify them. `forge install` installs from the lockfile when it is up to date, and re-resolves only when the manifest has changed.
+`Forge.toml` holds version *requirements* (for example `serde = "^1.0"`). `forge.lock` holds the exact versions that were resolved, along with where they came from and how to verify them. `forge install` installs from the lockfile when it is up to date, and re-resolves only when the manifest has changed.
 
 ## Format
 
@@ -45,4 +45,4 @@ Future additions may include the resolved dependency edges for each package.
 - When the lockfile is missing or stale (package/version missing from the registry, checksum changed, manifest requirement no longer satisfied, or a locked package's dependency constraint is not satisfied), Forge resolves again and rewrites it.
 - A package payload whose hash does not match the registry index checksum is rejected; the checksum written to the lockfile is the verified hash.
 - Packages are listed in alphabetical order by name, one version per package.
-- `forge update` is the explicit way to move to newer versions allowed by `forge.toml`.
+- `forge update` is the explicit way to move to newer versions allowed by `Forge.toml`.

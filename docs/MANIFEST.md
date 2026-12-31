@@ -1,6 +1,6 @@
-# Manifest — `forge.toml`
+# Manifest — `Forge.toml`
 
-Every Forge project has a `forge.toml` at its root. It defines package metadata, dependencies, and build settings.
+Every Forge project has a `Forge.toml` at its root. It defines package metadata, dependencies, and build settings.
 
 The format is proposed and may change as the toolchain evolves.
 

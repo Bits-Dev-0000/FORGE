@@ -4,7 +4,7 @@
 
 ## Workflow
 
-1. **Read the manifest** — collect dependency requirements from `[dependencies]` in `forge.toml`.
+1. **Read the manifest** — collect dependency requirements from `[dependencies]` in `Forge.toml`.
 2. **Resolve** — backtracking search picks the highest version satisfying every requirement (direct and transitive), with one version per package name. Conflicts are reported with the requirement and who asked for it.
 3. **Check the lockfile** — `forge install` reuses `forge.lock` when every locked package still exists with the same checksum, satisfies the manifest, and satisfies its own dependency constraints. Otherwise it resolves again.
 4. **Fetch** — read the package payload (`<name>-<version>.emb`) from the registry.
@@ -16,10 +16,10 @@
 
 | Command | Behavior |
 |---|---|
-| `forge add <package>` | `<package>` is `<name>` or `<name>@<requirement>`. Bare names use `^<latest>`. Adds/updates the entry in `forge.toml`, then resolves and installs. |
+| `forge add <package>` | `<package>` is `<name>` or `<name>@<requirement>`. Bare names use `^<latest>`. Adds/updates the entry in `Forge.toml`, then resolves and installs. |
 | `forge remove <package>` | Removes the entry from `[dependencies]`, then re-resolves and installs. Fails if the package is not a direct dependency. |
 | `forge install` | Installs exactly what `forge.lock` specifies when it is still valid; resolves first if the lockfile is missing or stale. |
-| `forge update` | Ignores the lockfile, resolves the newest versions allowed by `forge.toml`, and rewrites `forge.lock`. |
+| `forge update` | Ignores the lockfile, resolves the newest versions allowed by `Forge.toml`, and rewrites `forge.lock`. |
 | `forge search <query>` | Case-insensitive substring match on package name or description. |
 | `forge info <package>` | Prints description and all versions with checksums and dependencies. |
 | `forge tree` | Prints the resolved dependency tree using the lockfile when valid, otherwise a fresh resolution. Shared/cyclic nodes are marked `(*)`. |
