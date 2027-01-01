@@ -1,8 +1,21 @@
 use clap::{Parser, Subcommand};
 use forge_config::Manifest;
 use forge_core::{Error, Result};
+use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
+
+fn use_color() -> bool {
+    match std::env::var("FORGE_COLOR").ok().as_deref() {
+        Some("always") | Some("1") => return true,
+        Some("never") | Some("0") => return false,
+        _ => {}
+    }
+    if std::env::var_os("NO_COLOR").map_or(false, |v| !v.is_empty()) {
+        return false;
+    }
+    std::io::stderr().is_terminal()
+}
 
 #[derive(Parser)]
 #[command(name = "forge", version, about = "The official Ember toolchain")]
@@ -231,7 +244,11 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e}");
+            if use_color() {
+                eprintln!("\x1b[1;31merror\x1b[0m: {e}");
+            } else {
+                eprintln!("error: {e}");
+            }
             ExitCode::FAILURE
         }
     }
