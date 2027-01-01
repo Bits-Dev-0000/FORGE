@@ -9,7 +9,7 @@
 3. **Check the lockfile** — `forge install` reuses `forge.lock` when every locked package still exists with the same checksum, satisfies the manifest, and satisfies its own dependency constraints. Otherwise it resolves again.
 4. **Fetch** — download the package archive (`GET /api/v1/packages/<name>/<version>/download`) or read the legacy local payload file.
 5. **Verify** — hash the downloaded bytes and compare with the registry checksum; mismatches abort.
-6. **Store** — write verified bytes to the content-addressed cache (`<forge_home>/pkg/cache/<hex>`), skipping writes for files already cached.
+6. **Store and unpack** — write verified bytes to the content-addressed cache (`<forge_home>/pkg/cache/<hex>`), then unpack the archive into `.forge/deps/<name>/` so `emberc` can import its modules. A progress bar shows on the terminal.
 7. **Write the lockfile** — record name, version, source, and checksum in `forge.lock`.
 
 ## Command behavior
@@ -57,4 +57,4 @@ Downloaded package archives are cached under `<forge_home>/pkg/cache/` keyed by 
 
 - Resolution is a simple backtracking search, not PubGrub; error messages list the conflicting requirements but do not produce a full derivation graph.
 - Only one version per package name is selected.
-- Package archives (`.tar.gz`) are downloaded, verified, and cached, but Forge does not unpack or compile them yet. The build does not use dependencies.
+- Package archives (`.tar.gz`) are unpacked into `.forge/deps/<name>/` and loaded by `emberc` through `EMBER_DEPS`, which Forge sets for build, run, check, test, and doc. Packages are not compiled as separate libraries.

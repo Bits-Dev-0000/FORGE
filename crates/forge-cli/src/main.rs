@@ -4,6 +4,7 @@ use forge_core::{Error, Result};
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Instant;
 
 fn use_color() -> bool {
     match std::env::var("FORGE_COLOR").ok().as_deref() {
@@ -46,6 +47,10 @@ enum Command {
     Clean,
     /// Add a dependency
     Add { package: String },
+    /// Publish the package in the current directory to the registry
+    Publish,
+    /// Delete a package or one version from the registry
+    Delete { package: String },
     /// Remove a dependency
     Remove { package: String },
     /// Install dependencies
@@ -82,6 +87,15 @@ enum CacheCommand {
     Path,
     /// Delete the package cache
     Clean,
+}
+
+/// Print a success line with a green check when color is on.
+fn print_ok(message: &str) {
+    if use_color() {
+        println!("  \x1b[1;32m✓\x1b[0m {message}");
+    } else {
+        println!("  ✓ {message}");
+    }
 }
 
 fn run() -> Result<()> {
@@ -169,19 +183,35 @@ fn run() -> Result<()> {
         }
         Command::Add { package } => {
             let req = forge_package::add(&cwd, &package)?;
-            println!("Added `{package}` ({req})");
+            print_ok(&format!("Added `{package}` ({req})"));
         }
         Command::Remove { package } => {
             forge_package::remove(&cwd, &package)?;
-            println!("Removed `{package}`");
+            print_ok(&format!("Removed `{package}`"));
+        }
+        Command::Publish => {
+            let published = forge_package::publish(&cwd)?;
+            print_ok(&format!("Published {published}"));
+        }
+        Command::Delete { package } => {
+            let message = forge_package::delete(&package)?;
+            print_ok(&message);
         }
         Command::Install => {
+            let start = Instant::now();
             let n = forge_package::install(&cwd)?;
-            println!("Installed {n} package(s)");
+            print_ok(&format!(
+                "Installed {n} package(s) in {:.2}s",
+                start.elapsed().as_secs_f64()
+            ));
         }
         Command::Update => {
+            let start = Instant::now();
             let n = forge_package::update(&cwd)?;
-            println!("Updated {n} package(s)");
+            print_ok(&format!(
+                "Updated {n} package(s) in {:.2}s",
+                start.elapsed().as_secs_f64()
+            ));
         }
         Command::Search { query } => {
             let results = forge_package::search(&query)?;

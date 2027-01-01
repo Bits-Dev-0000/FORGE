@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -74,6 +75,40 @@ fn http_get(url: &str) -> Result<HttpResponse> {
         .and_then(|s| s.trim().parse().ok())
         .ok_or_else(|| Error(format!("invalid response from {url}")))?;
     Ok(HttpResponse { status, body: stdout[..pos].to_vec() })
+}
+
+/// Run `curl` with explicit arguments and split the trailing HTTP status code.
+fn curl_request(args: &[String]) -> Result<HttpResponse> {
+    let output = Command::new("curl")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| Error(format!("cannot run `curl`: {e}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(Error(format!("request failed: {}", stderr.trim())));
+    }
+    let stdout = output.stdout;
+    let Some(pos) = stdout.iter().rposition(|&b| b == b'\n') else {
+        return Err(Error("invalid registry response".into()));
+    };
+    let status: u16 = std::str::from_utf8(&stdout[pos + 1..])
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .ok_or_else(|| Error("invalid registry response".into()))?;
+    Ok(HttpResponse { status, body: stdout[..pos].to_vec() })
+}
+
+fn api_token() -> Result<String> {
+    if let Ok(t) = std::env::var("FORGE_TOKEN") {
+        let t = t.trim().to_string();
+        if !t.is_empty() {
+            return Ok(t);
+        }
+    }
+    Err(Error(
+        "missing API token; set FORGE_TOKEN to a token from the registry dashboard".into(),
+    ))
 }
 
 fn api_error(url: &str, resp: &HttpResponse) -> Error {
@@ -689,24 +724,179 @@ fn lock_satisfies(reg: &Registry, manifest: &Manifest, lock: &Lockfile) -> Optio
     Some(resolved)
 }
 
-fn install_resolved(reg: &Registry, dir: &Path, resolved: BTreeMap<String, ResolvedPkg>) -> Result<usize> {
-    let mut packages = Vec::new();
-    for p in resolved.values() {
-        let payload = reg.payload(&p.name, &p.version)?;
-        let actual = format!("sha256:{}", sha256_hex(&payload));
-        if !p.checksum.is_empty() && actual != p.checksum {
-            return Err(Error(format!(
-                "checksum mismatch for `{} {}`: expected {}, got {actual}",
-                p.name, p.version, p.checksum
-            )));
+/// Project directory where installed package modules are unpacked.
+fn deps_dir(dir: &Path) -> PathBuf {
+    dir.join(".forge").join("deps")
+}
+
+fn bar_enabled() -> bool {
+    match std::env::var("FORGE_COLOR").ok().as_deref() {
+        Some("always") | Some("1") => true,
+        Some("never") | Some("0") => false,
+        _ => std::io::stderr().is_terminal(),
+    }
+}
+
+fn bar_color() -> bool {
+    match std::env::var("FORGE_COLOR").ok().as_deref() {
+        Some("always") | Some("1") => return true,
+        Some("never") | Some("0") => return false,
+        _ => {}
+    }
+    if std::env::var_os("NO_COLOR").map_or(false, |v| !v.is_empty()) {
+        return false;
+    }
+    true
+}
+
+/// Show a spinner line while dependencies resolve. The progress bar replaces it.
+pub fn show_spinner() {
+    if !bar_enabled() {
+        return;
+    }
+    let mut err = std::io::stderr().lock();
+    if bar_color() {
+        let _ = write!(
+            err,
+            "\r\x1b[2K  \x1b[36m⠋\x1b[0m \x1b[2mResolving dependencies...\x1b[0m"
+        );
+    } else {
+        let _ = write!(err, "\r\x1b[2K  Resolving dependencies...");
+    }
+    let _ = err.flush();
+}
+
+/// Draw one slim progress line on stderr. `finish` ends the line.
+fn draw_progress(done: usize, total: usize, label: &str, finish: bool) {
+    if !bar_enabled() {
+        return;
+    }
+    const WIDTH: usize = 38;
+    let filled = if total == 0 { WIDTH } else { (done * WIDTH) / total };
+    let pct = if total == 0 { 100 } else { (done * 100) / total };
+    let mut err = std::io::stderr().lock();
+    if bar_color() {
+        let solid = "━".repeat(filled);
+        let empty = "─".repeat(WIDTH - filled);
+        let line = if filled >= WIDTH {
+            format!(
+                "\r\x1b[2K  \x1b[36m{solid}\x1b[0m \x1b[1;36m{pct:>3}%\x1b[0m \x1b[2m{done}/{total}  {label}\x1b[0m"
+            )
+        } else {
+            format!(
+                "\r\x1b[2K  \x1b[36m{solid}\x1b[0m\x1b[2m{empty}\x1b[0m \x1b[1m{pct:>3}%\x1b[0m \x1b[2m{done}/{total}  {label}\x1b[0m"
+            )
+        };
+        let _ = write!(err, "{line}");
+    } else {
+        let bar: String = format!("{}{}", "#".repeat(filled), "-".repeat(WIDTH - filled));
+        let _ = write!(err, "\r\x1b[2K  {bar} {pct:>3}% {done}/{total}  {label}");
+    }
+    if finish {
+        let _ = writeln!(err);
+    }
+    let _ = err.flush();
+}
+
+/// Move all entries from `from` into `to`, creating subdirectories as needed.
+fn move_contents(from: &Path, to: &Path) -> Result<()> {
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let src = entry.path();
+        let dst = to.join(entry.file_name());
+        if src.is_dir() {
+            fs::create_dir_all(&dst)?;
+            move_contents(&src, &dst)?;
+        } else if fs::rename(&src, &dst).is_err() {
+            fs::copy(&src, &dst)?;
         }
-        forge_cache::store(&actual, &payload)?;
-        packages.push(LockedPackage {
-            name: p.name.clone(),
-            version: p.version.clone(),
-            source: REGISTRY_SOURCE.into(),
-            checksum: actual,
-        });
+    }
+    Ok(())
+}
+
+/// Unpack a package archive into `.forge/deps/<name>/` so `emberc` can import it.
+fn extract_package(dir: &Path, name: &str, archive: &Path) -> Result<()> {
+    let deps = deps_dir(dir);
+    fs::create_dir_all(&deps)?;
+    let tmp = deps.join(format!(".extract-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp)?;
+    // GNU tar in Git Bash cannot use backslash paths, so pass forward slashes.
+    let slash = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    let output = Command::new("tar")
+        .arg("-xzf")
+        .arg(slash(archive))
+        .arg("-C")
+        .arg(slash(&tmp))
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| Error(format!("cannot run `tar`: {e}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let _ = fs::remove_dir_all(&tmp);
+        return Err(Error(format!("cannot unpack package `{name}`: {}", stderr.trim())));
+    }
+    // Module root: `<tmp>/src`, `<tmp>/<folder>/src`, or `<tmp>` itself.
+    let root = if tmp.join("src").is_dir() {
+        tmp.join("src")
+    } else {
+        let mut found = None;
+        if let Ok(entries) = fs::read_dir(&tmp) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_dir() && p.join("src").is_dir() {
+                    found = Some(p.join("src"));
+                    break;
+                }
+            }
+        }
+        found.unwrap_or_else(|| tmp.clone())
+    };
+    let dest = deps.join(name);
+    let _ = fs::remove_dir_all(&dest);
+    fs::create_dir_all(&dest)?;
+    let result = move_contents(&root, &dest);
+    let _ = fs::remove_dir_all(&tmp);
+    result
+}
+
+fn install_resolved(reg: &Registry, dir: &Path, resolved: BTreeMap<String, ResolvedPkg>) -> Result<usize> {
+    let deps = deps_dir(dir);
+    let _ = fs::remove_dir_all(&deps);
+    let total = resolved.len();
+    let mut packages = Vec::new();
+    if total > 0 {
+        draw_progress(0, total, "preparing", false);
+    }
+    let fetched = (|| -> Result<()> {
+        for (i, p) in resolved.values().enumerate() {
+            let label = format!("{} {}", p.name, p.version);
+            draw_progress(i, total, &label, false);
+            let payload = reg.payload(&p.name, &p.version)?;
+            let actual = format!("sha256:{}", sha256_hex(&payload));
+            if !p.checksum.is_empty() && actual != p.checksum {
+                return Err(Error(format!(
+                    "checksum mismatch for `{} {}`: expected {}, got {actual}",
+                    p.name, p.version, p.checksum
+                )));
+            }
+            let cached = forge_cache::store(&actual, &payload)?;
+            extract_package(dir, &p.name, &cached)?;
+            packages.push(LockedPackage {
+                name: p.name.clone(),
+                version: p.version.clone(),
+                source: REGISTRY_SOURCE.into(),
+                checksum: actual,
+            });
+            draw_progress(i + 1, total, &label, i + 1 == total);
+        }
+        Ok(())
+    })();
+    if let Err(e) = fetched {
+        if total > 0 && bar_enabled() {
+            eprintln!();
+        }
+        return Err(e);
     }
     let lock = Lockfile { lock_version: 1, package: packages };
     lock.save(dir)?;
@@ -715,6 +905,7 @@ fn install_resolved(reg: &Registry, dir: &Path, resolved: BTreeMap<String, Resol
 
 /// Resolve (unless the lockfile is still valid) and install packages into the cache.
 pub fn install(dir: &Path) -> Result<usize> {
+    show_spinner();
     let manifest = Manifest::load(dir)?;
     let reg = Registry::open()?;
     let resolved = match Lockfile::load(dir)? {
@@ -729,6 +920,7 @@ pub fn install(dir: &Path) -> Result<usize> {
 
 /// Re-resolve from scratch, ignoring the lockfile, then install.
 pub fn update(dir: &Path) -> Result<usize> {
+    show_spinner();
     let manifest = Manifest::load(dir)?;
     let reg = Registry::open()?;
     let resolved = resolve(&reg, &manifest)?;
@@ -741,6 +933,7 @@ pub fn add(dir: &Path, spec: &str) -> Result<String> {
         Some((n, r)) => (n, Some(r.to_string())),
         None => (spec, None),
     };
+    show_spinner();
     let mut manifest = Manifest::load(dir)?;
     let reg = Registry::open()?;
     let index = reg
@@ -763,6 +956,89 @@ pub fn remove(dir: &Path, name: &str) -> Result<()> {
     manifest.save(dir)?;
     install(dir)?;
     Ok(())
+}
+
+/// Pack the current project and upload it to the registry as `name@version`.
+pub fn publish(dir: &Path) -> Result<String> {
+    let manifest = Manifest::load(dir)?;
+    let token = api_token()?;
+    let base = registry_url()?;
+    let name = &manifest.package.name;
+    let version = &manifest.package.version;
+    let archive = std::env::temp_dir().join(format!(
+        "{name}-{version}-{}.tar.gz",
+        std::process::id()
+    ));
+    let _ = fs::remove_file(&archive);
+    let slash = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    let mut tar_cmd = Command::new("tar");
+    tar_cmd.arg("-czf").arg(slash(&archive));
+    for pat in ["./.git", ".git", "./target", "target", "./.forge", ".forge"] {
+        tar_cmd.arg(format!("--exclude={pat}"));
+    }
+    tar_cmd.arg("-C").arg(slash(dir)).arg(".");
+    let out = tar_cmd
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| Error(format!("cannot run `tar`: {e}")))?;
+    if !out.status.success() {
+        let _ = fs::remove_file(&archive);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(Error(format!(
+            "cannot build package archive: {}",
+            stderr.trim()
+        )));
+    }
+    let url = format!("{}/api/v1/packages", base.trim_end_matches('/'));
+    let resp = curl_request(&[
+        "-sS".into(),
+        "-X".into(),
+        "POST".into(),
+        url.clone(),
+        "-H".into(),
+        format!("Authorization: Bearer {token}"),
+        "-F".into(),
+        format!("archive=@{}", slash(&archive)),
+        "-w".into(),
+        "\n%{http_code}".into(),
+    ]);
+    let _ = fs::remove_file(&archive);
+    let resp = resp?;
+    if resp.status != 201 && resp.status != 200 {
+        return Err(api_error(&url, &resp));
+    }
+    Ok(format!("{name}@{version}"))
+}
+
+/// Delete a package (`name`) or one version (`name@version`) from the registry.
+pub fn delete(spec: &str) -> Result<String> {
+    let token = api_token()?;
+    let base = registry_url()?.trim_end_matches('/').to_string();
+    let (name, version) = match spec.split_once('@') {
+        Some((n, v)) => (n, Some(v)),
+        None => (spec, None),
+    };
+    let url = match version {
+        Some(v) => format!("{base}/api/v1/packages/{name}/{v}"),
+        None => format!("{base}/api/v1/packages/{name}"),
+    };
+    let resp = curl_request(&[
+        "-sS".into(),
+        "-X".into(),
+        "DELETE".into(),
+        url.clone(),
+        "-H".into(),
+        format!("Authorization: Bearer {token}"),
+        "-w".into(),
+        "\n%{http_code}".into(),
+    ])?;
+    if resp.status != 200 {
+        return Err(api_error(&url, &resp));
+    }
+    Ok(match version {
+        Some(v) => format!("Deleted `{name}` {v}"),
+        None => format!("Deleted package `{name}`"),
+    })
 }
 
 pub fn search(query: &str) -> Result<Vec<IndexFile>> {

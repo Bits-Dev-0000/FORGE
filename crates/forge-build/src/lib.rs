@@ -133,9 +133,22 @@ fn force_emberc_color(cmd: &mut Command) {
     }
 }
 
-fn run_emberc(args: &[&std::ffi::OsStr]) -> Result<()> {
+/// Point `emberc` at unpacked project packages in `.forge/deps`.
+fn apply_deps_env(cmd: &mut Command, dir: &Path) {
+    let deps = dir.join(".forge").join("deps");
+    if deps.is_dir() {
+        if let Ok(paths) = env::join_paths([&deps]) {
+            cmd.env("EMBER_DEPS", paths);
+        }
+    }
+}
+
+fn run_emberc(dir: &Path, args: &[&std::ffi::OsStr]) -> Result<()> {
     let emberc = find_emberc()?;
-    let status = Command::new(&emberc).args(args).status()?;
+    let mut cmd = Command::new(&emberc);
+    cmd.args(args);
+    apply_deps_env(&mut cmd, dir);
+    let status = cmd.status()?;
     if !status.success() {
         let code = status.code().map(|c| c.to_string()).unwrap_or_else(|| "signal".into());
         return Err(Error(format!("emberc failed (exit {code})")));
@@ -150,13 +163,17 @@ pub fn check(dir: &Path, manifest: &Manifest) -> Result<()> {
         return Err(Error(format!("entry file `{}` not found", manifest.build.entry)));
     }
     let entry: OsString = entry.into_os_string();
-    run_emberc(&[std::ffi::OsStr::new("check"), entry.as_os_str()])
+    run_emberc(dir, &[std::ffi::OsStr::new("check"), entry.as_os_str()])
 }
 
 /// Fingerprint of all build inputs: sources, entry, optimization, package
 /// metadata, and the `emberc` binary (path, size, mtime).
 fn build_fingerprint(dir: &Path, manifest: &Manifest, emberc: &Path) -> Result<(String, Vec<String>)> {
-    let files = emb_files(dir)?;
+    let mut files = emb_files(dir)?;
+    let deps = dir.join(".forge").join("deps");
+    if deps.is_dir() {
+        files.extend(emb_files(&deps)?);
+    }
     let mut names = Vec::with_capacity(files.len());
     let mut data = Vec::new();
     data.extend_from_slice(manifest.package.name.as_bytes());
@@ -223,12 +240,15 @@ pub fn build_cached(dir: &Path, manifest: &Manifest) -> Result<(PathBuf, bool)> 
 
     let entry = entry.into_os_string();
     let exe_arg = exe.as_os_str().to_os_string();
-    run_emberc(&[
-        std::ffi::OsStr::new("build"),
-        entry.as_os_str(),
-        std::ffi::OsStr::new("-o"),
-        exe_arg.as_os_str(),
-    ])?;
+    run_emberc(
+        dir,
+        &[
+            std::ffi::OsStr::new("build"),
+            entry.as_os_str(),
+            std::ffi::OsStr::new("-o"),
+            exe_arg.as_os_str(),
+        ],
+    )?;
 
     fs::copy(&exe, &dep)?;
 
@@ -297,6 +317,7 @@ pub fn test(dir: &Path, manifest: &Manifest) -> Result<(usize, usize)> {
     let rels: Vec<String> = files.iter().map(|p| rel(dir, p)).collect();
     let mut cmd = Command::new(&emberc);
     cmd.current_dir(dir).arg("test").args(&rels);
+    apply_deps_env(&mut cmd, dir);
     force_emberc_color(&mut cmd);
     let output = cmd.output()?;
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -407,6 +428,7 @@ pub fn doc(dir: &Path, manifest: &Manifest) -> Result<PathBuf> {
         let rels: Vec<String> = modules.iter().map(|p| rel(dir, p)).collect();
         let mut cmd = Command::new(&emberc);
         cmd.current_dir(dir).arg("doc").args(&rels);
+        apply_deps_env(&mut cmd, dir);
         force_emberc_color(&mut cmd);
         let output = cmd.output()?;
         if !output.status.success() {

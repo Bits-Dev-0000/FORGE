@@ -85,4 +85,15 @@ When no registry is configured, Forge uses the hosted registry, not the seeded c
 
 ## Publishing
 
-Publishing is done through the registry API with an API token from the registry dashboard. See the registry README for the `curl` command. The Forge CLI has no `publish` command yet.
+Set `FORGE_TOKEN` to an API token from the registry dashboard, then run `forge publish` in the project root. Forge packs the project (without `.git`, `target`, and `.forge`) and uploads it to `POST /api/v1/packages`.
+
+Bump `package.version` in `Forge.toml` before you publish an update. A published version cannot be changed.
+
+To remove one version or a whole package that you own:
+
+```console
+$ forge delete rand@0.1.0
+$ forge delete rand
+```
+
+The registry API also accepts `DELETE /api/v1/packages/<name>/<version>` and `DELETE /api/v1/packages/<name>` with the same token.

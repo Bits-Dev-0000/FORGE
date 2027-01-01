@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// `.gitignore` written by `new`/`init` when the file does not exist yet.
-pub const GITIGNORE: &str = "# Build output\n/target/\n";
+pub const GITIGNORE: &str = "# Build output\n/target/\n\n# Installed packages\n.forge/\n";
 
 /// Starter entry program written by `new`/`init`.
 pub fn render_main(name: &str) -> String {

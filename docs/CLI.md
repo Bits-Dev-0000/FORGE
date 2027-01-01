@@ -12,7 +12,7 @@
 
 | Command | Notes |
 |---|---|
-| `forge new <name>` | Creates `<name>/Forge.toml`, `<name>/src/main.emb` (starter program that prints `Hello from <name>!`) and `<name>/.gitignore` (`/target/`). Runs `git init` when the directory is not already a git repository. Fails if the directory exists or the name is invalid. |
+| `forge new <name>` | Creates `<name>/Forge.toml`, `<name>/src/main.emb` (starter program that prints `Hello from <name>!`) and `<name>/.gitignore` (`/target/` and `.forge/`). Runs `git init` when the directory is not already a git repository. Fails if the directory exists or the name is invalid. |
 | `forge init` | Same layout in the current directory, using the current directory name as the package name. Writes `.gitignore` if it is missing and runs `git init` if needed. Fails if `Forge.toml` exists. |
 
 Package names must start with a lowercase ASCII letter and contain only lowercase letters, digits, `-`, and `_`.
@@ -75,6 +75,8 @@ See [PACKAGE_MANAGER.md](PACKAGE_MANAGER.md).
 | Command | Purpose |
 |---|---|
 | `forge add <package>` | Add a dependency (`<name>` or `<name>@<requirement>`), update `Forge.toml`, and install. Bare names use `^<latest>`. |
+| `forge publish` | Pack the current project (without `.git`, `target`, `.forge`) and upload it to the registry. Needs `FORGE_TOKEN`. |
+| `forge delete <package>` | Delete a package (`<name>`) or one version (`<name>@<version>`) that you own. Needs `FORGE_TOKEN`. |
 | `forge remove <package>` | Remove a dependency from `Forge.toml` and re-resolve. |
 | `forge install` | Install from `forge.lock` when it still satisfies `Forge.toml`, otherwise resolve and write it. |
 | `forge update` | Re-resolve from scratch within manifest constraints and rewrite `forge.lock`. |
