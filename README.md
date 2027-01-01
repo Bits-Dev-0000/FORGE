@@ -332,7 +332,7 @@ Repository: [Ember](https://github.com/Bits-Dev-0000/EMBER)
 
 ## Project Status
 
-All CLI commands are implemented. `forge check`, `build`, `run`, `fmt`, `test`, and `doc` all use the real `emberc` compiler; the old built-in Ember subset parser and evaluator are removed. Packages come from a local registry directory (seeded on first use) that can be synced from any git-hosted registry repository with `forge registry sync <url>`. There is no built-in HTTP client. See [`docs/`](docs/) for exact behavior and limitations.
+All CLI commands are implemented. `forge check`, `build`, `run`, `fmt`, `test`, and `doc` all use the real `emberc` compiler; the old built-in Ember subset parser and evaluator are removed. Packages come from the hosted HTTP registry at `https://forge-registry.vercel.app` (fetched with system `curl`), or from a git-hosted/local registry directory that can be synced with `forge registry sync <url>`. See [`docs/`](docs/) for exact behavior and limitations.
 
 ## Contributing
 
